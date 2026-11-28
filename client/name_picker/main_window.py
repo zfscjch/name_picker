@@ -39,6 +39,8 @@ class NamePickerUI(QMainWindow, MainUIForm):
 
         self.records: List[dict] = []
         self.data_path = os.path.join(BASE_DIR, "name_picker_data.json")
+        # 每个姓名的累计抽取次数，供 SecRandom 等需要历史数据的插件使用。
+        self.history_counts = {}
 
         self._anim_timer = QTimer(self)
         self._anim_timer.setInterval(70)
@@ -67,6 +69,9 @@ class NamePickerUI(QMainWindow, MainUIForm):
         self.draw_btn.clicked.connect(self.draw)
         self.clear_result_btn.clicked.connect(self.display.clear)
         self.admin_btn.clicked.connect(self.open_admin_window)
+        plugin_btn = getattr(self, "plugin_btn", None)
+        if plugin_btn is not None:
+            plugin_btn.clicked.connect(self.open_plugin_window)
 
         self.display.setAlignment(Qt.AlignCenter)
 
@@ -92,6 +97,16 @@ class NamePickerUI(QMainWindow, MainUIForm):
             try:
                 menu = self.menuBar().addMenu("设置(&S)")
                 menu.addAction("防拖堂设置…").triggered.connect(self.open_settings_dialog)
+            except Exception:
+                pass
+
+        plugin_action = getattr(self, "actionPluginManager", None)
+        if plugin_action is not None:
+            plugin_action.triggered.connect(self.open_plugin_window)
+        else:
+            try:
+                menu = self.menuBar().addMenu("插件(&P)")
+                menu.addAction("插件管理…").triggered.connect(self.open_plugin_window)
             except Exception:
                 pass
 
@@ -306,7 +321,16 @@ class NamePickerUI(QMainWindow, MainUIForm):
 
     def save_data(self) -> bool:
         try:
-            data = {"groups": self._collect_groups(), "records": self.records}
+            history = {
+                name: int(count)
+                for name, count in self.history_counts.items()
+                if int(count) > 0
+            }
+            data = {
+                "groups": self._collect_groups(),
+                "records": self.records,
+                "history_counts": history,
+            }
             with open(self.data_path, "w", encoding="utf-8") as f:
                 import json
                 json.dump(data, f, ensure_ascii=False, indent=2)
@@ -315,6 +339,7 @@ class NamePickerUI(QMainWindow, MainUIForm):
             return False
 
     def load_data(self):
+        self.history_counts = {}
         if not os.path.exists(self.data_path):
             return
         try:
@@ -331,8 +356,38 @@ class NamePickerUI(QMainWindow, MainUIForm):
                     "group": str(r.get("group", DEFAULT_GROUP)).strip() or DEFAULT_GROUP,
                     "weight": float(r.get("weight", DEFAULT_WEIGHT)),
                 })
+
+            raw_history = data.get("history_counts", {})
+            if isinstance(raw_history, dict):
+                for name, count in raw_history.items():
+                    name = str(name).strip()
+                    if not name:
+                        continue
+                    try:
+                        value = int(count)
+                    except (TypeError, ValueError):
+                        continue
+                    if value > 0:
+                        self.history_counts[name] = value
         except Exception as e:
             print(f"加载失败：{e}")
+
+    def record_draw(self, names):
+        """记录一次抽取，供 SecRandom 等基于历史次数的插件计算权重。"""
+        changed = False
+        for name in names or []:
+            name = str(name or "").strip()
+            if not name:
+                continue
+            self.history_counts[name] = self.history_counts.get(name, 0) + 1
+            changed = True
+        if changed:
+            self.save_data()
+
+    def reset_draw_history(self):
+        """清空所有姓名的累计抽取次数（不影响名单与权重）。"""
+        self.history_counts.clear()
+        self.save_data()
 
     def _refresh_all(self):
         self._refresh_groups()
@@ -388,6 +443,7 @@ class NamePickerUI(QMainWindow, MainUIForm):
         if names is None:
             names = weighted_sample(pool, k)
             plugin_name = None
+        self.record_draw(names)
         return names, plugin_name
 
     def draw(self):
@@ -441,6 +497,7 @@ class NamePickerUI(QMainWindow, MainUIForm):
             result = weighted_sample(pool, k)
             used_plugin = None
 
+        self.record_draw(result)
         self._last_plugin = used_plugin
         self._start_animation([n for n, _ in available], result)
 
@@ -463,6 +520,10 @@ class NamePickerUI(QMainWindow, MainUIForm):
             "total_records": len(self.records),
             "candidate_count": len(plugin_candidates),
             "version": CURRENT_VERSION,
+            # SecRandom 等插件用累计抽取次数计算动态权重；
+            # 没有历史时插件会自行回退到候选人自带的 weight。
+            "history_counts": dict(self.history_counts),
+            "history_total": sum(self.history_counts.values()),
             "say": self._pet_say if self._pet else lambda text, duration=5: None,
             "hide_ui": self._pet.hide_all_ui if self._pet else lambda: None,
         }
@@ -532,6 +593,16 @@ class NamePickerUI(QMainWindow, MainUIForm):
         dlg = AdminWindow(self, self)
         dlg.exec_()
         self._refresh_all()
+
+    def open_plugin_window(self):
+        from .widgets.plugin_window import PluginWindow
+        dlg = PluginWindow(self, self)
+        dlg.exec_()
+        try:
+            self.plugin_manager.reload_if_changed()
+        except Exception:
+            pass
+        self._refresh_status()
 
     def _auto_load(self):
         self.load_data()
