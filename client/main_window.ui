@@ -283,7 +283,7 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: trans
      </widget>
     </item>
     <item>
-     <layout class="QHBoxLayout" name="bottom" stretch="0,1,0">
+     <layout class="QHBoxLayout" name="bottom" stretch="0,1,0,0">
       <property name="spacing">
        <number>10</number>
       </property>
@@ -306,6 +306,18 @@ QPushButton:pressed { background-color: #eef5ff; color: #1a73e8; }</string>
         </property>
         <property name="text">
          <string>尚未导入名单</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="plugin_btn">
+        <property name="styleSheet">
+         <string notr="true">QPushButton { padding: 6px 14px; font-size: 14px; color: #445162; background-color: #ffffff; border: 1px solid #d7e1ee; border-radius: 8px; }
+QPushButton:hover { background-color: #fbfdff; border-color: #c9dcf5; }
+QPushButton:pressed { background-color: #eef5ff; color: #1a73e8; }</string>
+        </property>
+        <property name="text">
+         <string>插件管理</string>
         </property>
        </widget>
       </item>
@@ -349,6 +361,7 @@ QMenu::separator { height: 1px; background-color: #e3eaf3; margin: 4px 10px; }</
      <string>设置(&amp;S)</string>
     </property>
     <addaction name="actionDismissSettings"/>
+    <addaction name="actionPluginManager"/>
    </widget>
    <widget class="QMenu" name="menuHelp">
     <property name="title">
@@ -362,6 +375,11 @@ QMenu::separator { height: 1px; background-color: #e3eaf3; margin: 4px 10px; }</
   <action name="actionDismissSettings">
    <property name="text">
     <string>防拖堂设置…</string>
+   </property>
+  </action>
+  <action name="actionPluginManager">
+   <property name="text">
+    <string>插件管理…</string>
    </property>
   </action>
   <action name="actionAbout">
