@@ -1,13 +1,27 @@
 # -*- coding: utf-8 -*-
-"""插件系统：从 plugins/ 目录动态加载 pick() 函数。"""
+"""插件系统：从 plugins/ 目录动态加载 pick() 函数，并持久化启停状态。
+
+插件接口约定（模块级）：
+
+    PLUGIN_NAME = "插件名称"      # 可选，默认取文件名
+    PRIORITY = 10                 # 可选，数值越大越先尝试
+    DESCRIPTION = "插件说明"      # 可选
+
+    def should_use(context) -> bool: ...
+    def pick(candidates, k, context) -> list[str] | None: ...
+
+管理界面可勾选启用/禁用插件，状态保存在 BASE_DIR/plugins_config.json。
+"""
 import os
 import sys
+import json
 import importlib.util
 from typing import List
 
 from .config import BASE_DIR
 
 PLUGIN_DIR = os.path.join(BASE_DIR, "plugins")
+PLUGIN_CONFIG_PATH = os.path.join(BASE_DIR, "plugins_config.json")
 
 EXAMPLE_PLUGIN_CODE = '''# -*- coding: utf-8 -*-
 """示例插件 —— 复制 / 修改本文件即可自定义抽取逻辑。"""
@@ -34,17 +48,24 @@ class PluginEntry:
         self.pick = pick
         self.should_use = should_use
         self.description = description
+        self.enabled = True
 
 
 class PluginManager:
-    def __init__(self, plugin_dir: str = PLUGIN_DIR):
+    def __init__(self, plugin_dir: str = PLUGIN_DIR, config_path: str = None):
         self.dir = plugin_dir
+        self.config_path = config_path or os.path.join(
+            os.path.dirname(os.path.abspath(plugin_dir)), "plugins_config.json"
+        )
         self.plugins: List[PluginEntry] = []
         self.errors: List[str] = []
+        self.disabled = set()
         self._snapshot = None
         self._prepare_dir()
+        self._load_config()
         self.reload()
 
+    # ---------- 目录 / 配置 ----------
     def _prepare_dir(self):
         try:
             os.makedirs(self.dir, exist_ok=True)
@@ -57,6 +78,57 @@ class PluginManager:
         if self.dir not in sys.path:
             sys.path.insert(0, self.dir)
 
+    def _load_config(self):
+        self.disabled = set()
+        try:
+            with open(self.config_path, encoding="utf-8") as f:
+                data = json.load(f)
+            disabled = data.get("disabled", []) if isinstance(data, dict) else []
+            if isinstance(disabled, list):
+                self.disabled = {str(x) for x in disabled if str(x).strip()}
+        except FileNotFoundError:
+            pass
+        except Exception as e:
+            print(f"读取插件配置失败：{type(e).__name__}: {e}")
+
+    def save_config(self) -> bool:
+        try:
+            parent = os.path.dirname(os.path.abspath(self.config_path))
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            with open(self.config_path, "w", encoding="utf-8") as f:
+                json.dump({"disabled": sorted(self.disabled)}, f, ensure_ascii=False, indent=2)
+            return True
+        except Exception as e:
+            print(f"保存插件配置失败：{type(e).__name__}: {e}")
+            return False
+
+    def set_enabled(self, filename: str, enabled: bool) -> bool:
+        """启用/禁用插件并立即保存，后续抽取按新状态执行。"""
+        filename = str(filename or "")
+        if not filename:
+            return False
+        found = False
+        for entry in self.plugins:
+            if entry.filename == filename:
+                entry.enabled = bool(enabled)
+                found = True
+                break
+        if enabled:
+            self.disabled.discard(filename)
+        else:
+            self.disabled.add(filename)
+        self.save_config()
+        return found
+
+    def is_enabled(self, filename: str) -> bool:
+        return filename not in self.disabled
+
+    @property
+    def enabled_plugins(self) -> List[PluginEntry]:
+        return [p for p in self.plugins if p.enabled]
+
+    # ---------- 扫描 / 加载 ----------
     def _scan(self) -> dict:
         snap = {}
         try:
@@ -78,12 +150,14 @@ class PluginManager:
         return False
 
     def reload(self):
+        self._load_config()
         self._snapshot = self._scan()
         self.plugins = []
         self.errors = []
         for fn in self._snapshot:
             entry = self._load_one(fn)
             if entry is not None:
+                entry.enabled = fn not in self.disabled
                 self.plugins.append(entry)
         self.plugins.sort(key=lambda p: p.priority, reverse=True)
 
@@ -112,15 +186,18 @@ class PluginManager:
             desc = str(getattr(module, "DESCRIPTION", "") or "")
             return PluginEntry(name, priority, path, filename, pick, should_use, desc)
         except Exception as e:
-            self.errors.append(str(e))
+            self.errors.append(f"{filename}: {type(e).__name__}: {e}")
             sys.modules.pop(modname, None)
             return None
 
+    # ---------- 抽取 ----------
     def try_pick(self, candidates, k, context):
         if k <= 0 or not candidates:
             return None, None
         allowed = {c.get("name") for c in candidates}
         for entry in self.plugins:
+            if not entry.enabled:
+                continue
             if entry.should_use is not None:
                 try:
                     if not entry.should_use(dict(context)):
@@ -159,9 +236,11 @@ class PluginManager:
         return names
 
     def status_text(self) -> str:
-        if not self.plugins:
+        if not self.plugins and not self.errors:
             return ""
-        text = f"插件 {len(self.plugins)} 个"
+        total = len(self.plugins)
+        enabled = len(self.enabled_plugins)
+        text = f"插件 {enabled}/{total} 启用" if total else "插件加载失败"
         if self.errors:
             text += f"（{len(self.errors)} 个加载失败）"
         return text

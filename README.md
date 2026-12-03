@@ -11,7 +11,8 @@ Name Picker 是一款用 Python 编写的轻量级桌面工具，专为课堂互
 - **随机点名** — 一键从名单中随机抽取，公平公正。
 - **宠物动画** — 8 帧宠物行走动画（`pet_walk_*.png`），合成为带 60fps 交叉补间的 `pet_walk.svg`，走动更连贯。
 - **宠物互动** — 左键抽名、中键摸头；右键可喂小鱼干、敲小鼓、切换「自由散步 / 跟着鼠标 / 原地待机」。宠物空闲时会看向鼠标、悬停会招手打招呼、偶尔自言自语，闲着发呆还会打瞌睡，也能让它坐下来陪你学习；防拖堂全屏页里也有一条睡觉的大肥鱼。默认开启「🌙 安静模式」：走得更慢、待机动作更缓、更少说话，右键可切回活泼模式。
-- **插件系统** — 通过 `plugins.py` 支持功能扩展，可根据需要灵活定制。
+- **插件系统** — 通过 `plugins.py` 支持功能扩展；内置插件管理界面（`plugin_window.ui` + `plugin_window.py`），可启用/禁用、重载、编辑插件并查看加载错误。
+- **公平抽取历史** — 自动记录每位同学的累计抽取次数，并通过 `history_counts` 传给插件，供 `secRandom.py` 模拟 SecRandom 的动态权重；可在插件管理中一键清空。
 - **图形化设置** — 提供直观的设置对话框（`settings_dialog.py`），方便管理名单和偏好。
 - **配置开箱即用** — `pet_config.json` / `dismiss_config.json` 缺失时自动生成默认配置，首次运行无需手动准备。桌宠的行走时间表与气泡提醒合并保存在同一个 `pet_config.json` 中。
 - **开机自启** — 支持配置开机自动运行（`autostart.py`），随开随用。
@@ -62,6 +63,7 @@ python -m name_picker
 |------|------|--------|
 | `client/pet_config.json` | 桌宠行走时间表 + 气泡提醒 | 自动生成默认配置；若存在旧版 `pet_walk.json` / `pet_reminders.json`，会先合并迁移 |
 | `client/dismiss_config.json` | 防拖堂开关、下课时间、演示进程 | 自动生成默认配置 |
+| `client/plugins_config.json` | 插件启用/禁用状态 | 不存在时默认全部启用；在插件管理界面修改后自动生成 |
 
 `pet_config.json` 结构示例：
 
@@ -103,7 +105,7 @@ name_picker/
 │   │   ├── settings_dialog.py   # 设置对话框
 │   │   ├── updater.py           # 更新检查
 │   │   ├── utils.py             # 通用工具函数
-│   │   └── widgets/             # 自定义界面组件
+│   │   └── widgets/             # 自定义界面组件（含 plugin_window.py 插件管理）
 │   ├── admin_window.ui          # Qt Designer 界面文件（管理员）
 │   ├── dismiss_config.json      # 防拖堂配置（缺失时自动生成）
 │   ├── main_window.ui           # Qt Designer 界面文件（主窗口）
@@ -112,7 +114,9 @@ name_picker/
 │   ├── pet_actions.png          # 互动动作帧（待机/招手/睡觉/学习/敲鼓/举鱼）
 │   ├── pet_config.json          # 桌宠配置：行走时间表 + 气泡提醒（缺失时自动生成）
 │   ├── pet_walk_*.png           # 宠物行走动画帧（8 帧原画，兜底用）
-│   └── pet_walk.svg             # 60fps 行走动画（utils/build_pet_walk_svg.py 生成）
+│   ├── pet_walk.svg             # 60fps 行走动画（utils/build_pet_walk_svg.py 生成）
+│   ├── plugin_window.ui         # Qt Designer 界面文件（插件管理）
+│   └── plugins_config.json      # 插件启停状态（首次修改后生成）
 ├── utils/
 │   ├── build_pet_actions.py     # 从 pics/All.webp 生成 pet_actions.png
 │   └── build_pet_walk_svg.py    # 把 8 帧原画合成为 pet_walk.svg
@@ -124,7 +128,18 @@ name_picker/
 
 ## 🧩 插件开发
 
-项目内置了插件机制。你可以在 `client/name_picker/plugins.py` 中查看插件接口的定义方式，然后按照约定编写自己的插件模块。目前插件系统的具体 API 取决于该文件的实现细节。
+`client/plugins/` 下的每个 `.py` 文件都会被自动加载（文件名以 `_` 开头除外）。插件模块可以声明：
+
+- `PLUGIN_NAME` / `PRIORITY` / `DESCRIPTION`：显示名称、优先级（越大越先尝试）和说明。
+- `should_use(context) -> bool`：返回 `False` 时跳过本插件。
+- `pick(candidates, k, context) -> list[str] | None`：返回长度为 `k` 且不重复的姓名列表即生效；返回 `None` 则交给下一个插件。
+
+`context` 包含 `mode`、`mode_text`、`groups`、`count`、`total_records`、`candidate_count`、`version`、`history_counts`、`history_total`、`say()`、`hide_ui()`。其中：
+
+- `candidates` 为当前候选人的字典列表（`name` / `group` / `weight`）。
+- `history_counts` 为 `{姓名: 累计抽取次数}`，由主程序在每次抽取后记录并随名单保存；`secRandom.py` 用它模拟 SecRandom 的动态权重，没有历史数据时回退到 `weight` 加权随机。
+
+主界面「设置 → 插件管理…」或底部「插件管理」按钮可打开插件管理界面，在那里启用/禁用插件、重新加载、打开插件目录、编辑插件，并清空抽取历史。启停状态保存在 `client/plugins_config.json`。
 
 ---
 
