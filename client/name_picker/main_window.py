@@ -53,6 +53,9 @@ class NamePickerUI(QMainWindow, MainUIForm):
         self._progress_dialog = None
         self._downloader = None
         self._update_cancelled = False
+        self._manual_check = False        # 本次检查是否由“帮助 → 检查更新”发起
+        self._update_found = False        # 本次检查是否发现新版本
+        self._check_error = False         # 本次检查是否出错（避免再提示“已是最新”）
 
         self._pet: FishPet = None
         self._shutting_down = False
@@ -111,15 +114,72 @@ class NamePickerUI(QMainWindow, MainUIForm):
                 pass
 
         # ---- 帮助 / 版本菜单 ----
+        # 帮助菜单中固定包含：检查更新…、版本信息…
+        help_menu = getattr(self, "menuHelp", None)
+        check_update = getattr(self, "actionCheckUpdate", None)
         about = getattr(self, "actionAbout", None)
+
+        if help_menu is None:
+            try:
+                help_menu = self.menuBar().addMenu("帮助(&H)")
+            except Exception:
+                help_menu = None
+
+        if check_update is None and help_menu is not None:
+            check_update = help_menu.addAction("检查更新…")
+        if check_update is not None:
+            check_update.triggered.connect(self._check_update)
+
+        if about is None and help_menu is not None:
+            about = help_menu.addAction("版本信息…")
         if about is not None:
             about.triggered.connect(self.show_about_dialog)
-        else:
-            try:
-                menu = self.menuBar().addMenu("帮助(&H)")
-                menu.addAction("版本信息…").triggered.connect(self.show_about_dialog)
-            except Exception:
-                pass
+
+    def _check_update(self):
+        """手动检查更新（“帮助 → 检查更新…”）。"""
+        if self.update_checker is not None and self.update_checker.isRunning():
+            QMessageBox.information(self, "检查更新", "正在检查更新，请稍候…")
+            return
+
+        self._manual_check = True
+        self._update_found = False
+        self._check_error = False
+        try:
+            self.status_label.setText("正在检查更新…")
+        except Exception:
+            pass
+
+        # QThread 不能重复 run()，每次手动检查都新建一个实例
+        checker = UpdateChecker()
+        checker.update_available.connect(self._on_update_available)
+        checker.error_occurred.connect(self._on_check_update_error)
+        checker.finished.connect(self._on_check_update_finished)
+        self.update_checker = checker
+        checker.start()
+
+    def _on_check_update_error(self, err):
+        if not self._manual_check:
+            return
+        self._check_error = True
+        try:
+            self._refresh_status()
+        except Exception:
+            pass
+        QMessageBox.warning(self, "检查更新", f"检查更新失败：\n{err}")
+
+    def _on_check_update_finished(self):
+        if not self._manual_check:
+            return
+        self._manual_check = False
+        try:
+            self._refresh_status()
+        except Exception:
+            pass
+        if self._update_found or self._check_error:
+            return
+        QMessageBox.information(
+            self, "检查更新", f"当前已是最新版本（v{CURRENT_VERSION}）。"
+        )
 
     def show_about_dialog(self):
         """显示当前版本与运行环境信息。"""
@@ -199,13 +259,18 @@ class NamePickerUI(QMainWindow, MainUIForm):
             self._anim_timer.stop()
         try:
             if self.update_checker and self.update_checker.isRunning():
-                self.update_checker.wait(2000)
+                # 网络异常时 QThread 可能挂很久；等不到就直接终止，避免退出崩溃
+                if not self.update_checker.wait(2000):
+                    self.update_checker.terminate()
+                    self.update_checker.wait(1000)
         except RuntimeError:
             pass
         try:
             if self._downloader and self._downloader.isRunning():
                 self._downloader.cancel()
-                self._downloader.wait(1000)
+                if not self._downloader.wait(1000):
+                    self._downloader.terminate()
+                    self._downloader.wait(1000)
         except RuntimeError:
             pass
 
@@ -219,6 +284,7 @@ class NamePickerUI(QMainWindow, MainUIForm):
             self.multi_list.setStyleSheet(self.multi_list.styleSheet())
 
     def _on_update_available(self, version, url, changelog):
+        self._update_found = True
         msg = f"发现新版本: v{version}\n\n更新说明:\n{changelog}\n\n是否立即下载并安装更新？"
         reply = QMessageBox.question(
             self, "发现更新", msg,

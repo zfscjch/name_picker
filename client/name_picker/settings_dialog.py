@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
-"""设置对话框：防拖堂开关、按星期分组的下课时间、要检测/结束的演示进程。"""
+"""设置对话框：防拖堂开关、按星期分组的下课时间、要检测/结束的演示进程、
+下课后的默认行为（保持安静页 / 模拟蓝屏 / 模拟进程异常）与延迟分钟数。"""
 from PyQt5 import uic
 from PyQt5.QtWidgets import QDialog, QMessageBox
 
 from .config import ui_path
 from .dismiss import (
     load_dismiss_config, save_dismiss_config, parse_time,
-    DEFAULT_PRESENTATION_PROCESSES,
+    DEFAULT_PRESENTATION_PROCESSES, DEFAULT_DELAY_MINUTES,
+    BEHAVIOR_WINDOW, BEHAVIOR_BSOD, BEHAVIOR_WER,
 )
 
 SettingsUIForm, _ = uic.loadUiType(ui_path("settings_dialog.ui"))
@@ -52,6 +54,26 @@ class SettingsDialog(QDialog, SettingsUIForm):
         procs = cfg.get("presentation_processes") or list(DEFAULT_PRESENTATION_PROCESSES)
         self.proc_edit.setText(", ".join(procs))
 
+        # 下课后的默认行为：window / bsod / wer
+        behavior = str(cfg.get("behavior") or BEHAVIOR_WINDOW).strip().lower()
+        radio = {
+            BEHAVIOR_BSOD: getattr(self, "bsod_radio", None),
+            BEHAVIOR_WER: getattr(self, "wer_radio", None),
+        }.get(behavior)
+        if radio is not None:
+            radio.setChecked(True)
+        elif getattr(self, "window_radio", None) is not None:
+            self.window_radio.setChecked(True)
+
+        # 下课后延迟分钟数
+        try:
+            delay = int(cfg.get("delay_minutes", DEFAULT_DELAY_MINUTES))
+        except (TypeError, ValueError):
+            delay = DEFAULT_DELAY_MINUTES
+        spin = getattr(self, "delay_spin", None)
+        if spin is not None:
+            spin.setValue(max(0, delay))
+
         self.buttonBox.accepted.connect(self._on_accept)
         self.buttonBox.rejected.connect(self.reject)
 
@@ -91,6 +113,19 @@ class SettingsDialog(QDialog, SettingsUIForm):
         cfg["enabled"] = self.enable_cb.isChecked()
         cfg["dismiss_times"] = {"group_a": group_a, "group_b": group_b}
         cfg["presentation_processes"] = procs
+
+        # 下课后的默认行为
+        if getattr(self, "bsod_radio", None) is not None and self.bsod_radio.isChecked():
+            cfg["behavior"] = BEHAVIOR_BSOD
+        elif getattr(self, "wer_radio", None) is not None and self.wer_radio.isChecked():
+            cfg["behavior"] = BEHAVIOR_WER
+        else:
+            cfg["behavior"] = BEHAVIOR_WINDOW
+
+        # 延迟分钟数
+        spin = getattr(self, "delay_spin", None)
+        cfg["delay_minutes"] = int(spin.value()) if spin is not None else DEFAULT_DELAY_MINUTES
+
         cfg.pop("dismiss_time", None)
 
         if not save_dismiss_config(cfg):
