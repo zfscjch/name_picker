@@ -30,6 +30,26 @@ def ui_path(filename: str) -> str:
     return os.path.join(BASE_DIR, filename)
 
 
+def app_icon():
+    """返回程序图标。
+
+    打包后 .ui 里的相对路径（windowIcon）会按当前工作目录解析，找不到图标，
+    所以统一在代码里用 _MEIPASS/BASE_DIR 的绝对路径加载，并同时设置为
+    QApplication 与主窗口图标（任务栏 / 标题栏都会用到）。
+    找不到任何图标文件时返回空 QIcon（不影响启动）。
+    """
+    from PyQt5.QtGui import QIcon
+
+    for name in ("pet_icon.png", "pet_icon.ico", "pet.ico"):
+        path = ui_path(name)
+        if not os.path.exists(path):
+            continue
+        icon = QIcon(path)
+        if not icon.isNull():
+            return icon
+    return QIcon()
+
+
 CONFIG = {
     "version": "1.1.10",
     "update_api_url": "https://www.cjchcoderchat.site:8080/api/update" if not os.path.exists(os.path.join(BASE_DIR, "plugins", "schedule_booster.py")) \
