@@ -16,7 +16,7 @@ Name Picker 是一款用 Python 编写的轻量级桌面工具，专为课堂互
 - **图形化设置** — 提供直观的设置对话框（`settings_dialog.py`），方便管理名单和偏好。
 - **配置开箱即用** — `pet_config.json` / `dismiss_config.json` 缺失时自动生成默认配置，首次运行无需手动准备。桌宠的行走时间表与气泡提醒合并保存在同一个 `pet_config.json` 中。
 - **开机自启** — 支持配置开机自动运行（`autostart.py`），随开随用。
-- **自动更新** — 内置更新检查模块（`updater.py`），方便获取新版本。
+- **自动更新** — 内置更新检查模块（`updater.py`），启动时自动检查，也可从菜单「帮助 → 检查更新…」手动检查。
 
 ---
 
@@ -62,7 +62,7 @@ python -m name_picker
 | 文件 | 作用 | 缺失时 |
 |------|------|--------|
 | `client/pet_config.json` | 桌宠行走时间表 + 气泡提醒 | 自动生成默认配置；若存在旧版 `pet_walk.json` / `pet_reminders.json`，会先合并迁移 |
-| `client/dismiss_config.json` | 防拖堂开关、下课时间、演示进程 | 自动生成默认配置 |
+| `client/dismiss_config.json` | 防拖堂开关、下课时间、演示进程、下课行为（保持安静页 / 模拟蓝屏 / 模拟进程异常）与延迟分钟数 | 自动生成默认配置 |
 | `client/plugins_config.json` | 插件启用/禁用状态 | 不存在时默认全部启用；在插件管理界面修改后自动生成 |
 
 `pet_config.json` 结构示例：

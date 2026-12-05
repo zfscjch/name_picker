@@ -6,14 +6,14 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>560</width>
-    <height>560</height>
+    <width>720</width>
+    <height>780</height>
    </rect>
   </property>
   <property name="minimumSize">
    <size>
-    <width>560</width>
-    <height>0</height>
+    <width>660</width>
+    <height>480</height>
    </size>
   </property>
   <property name="windowTitle">
@@ -21,92 +21,220 @@
   </property>
   <layout class="QVBoxLayout" name="mainLayout">
    <item>
-    <layout class="QFormLayout" name="formLayout">
-     <item row="0" column="0" colspan="2">
-      <widget class="QCheckBox" name="enable_cb">
-       <property name="text">
-        <string>开启防拖堂功能</string>
-       </property>
-      </widget>
-     </item>
-     <item row="1" column="0" colspan="2">
-      <widget class="QGroupBox" name="group_a_box">
-       <property name="title">
-        <string>周一 / 周三 / 周五 / 周六</string>
-       </property>
-       <layout class="QVBoxLayout" name="group_a_layout">
-        <item>
-         <widget class="QPlainTextEdit" name="group_a_edit">
-          <property name="minimumSize">
-           <size>
-            <width>0</width>
-            <height>140</height>
-           </size>
-          </property>
-          <property name="placeholderText">
-           <string>每行一个时间，例如：
-08:40
-09:30</string>
-          </property>
-         </widget>
-        </item>
-       </layout>
-      </widget>
-     </item>
-     <item row="2" column="0" colspan="2">
-      <widget class="QGroupBox" name="group_b_box">
-       <property name="title">
-        <string>周二 / 周四</string>
-       </property>
-       <layout class="QVBoxLayout" name="group_b_layout">
-        <item>
-         <widget class="QPlainTextEdit" name="group_b_edit">
-          <property name="minimumSize">
-           <size>
-            <width>0</width>
-            <height>140</height>
-           </size>
-          </property>
-          <property name="placeholderText">
-           <string>每行一个时间，例如：
-08:40
-09:30</string>
-          </property>
-         </widget>
-        </item>
-       </layout>
-      </widget>
-     </item>
-     <item row="3" column="0">
-      <widget class="QLabel" name="proc_label">
-       <property name="text">
-        <string>检测/结束的进程：</string>
-       </property>
-      </widget>
-     </item>
-     <item row="3" column="1">
-      <widget class="QLineEdit" name="proc_edit">
-       <property name="placeholderText">
-        <string>wpp.exe, POWERPNT.EXE</string>
-       </property>
-      </widget>
-     </item>
-    </layout>
-   </item>
-   <item>
-    <widget class="QLabel" name="hint">
-     <property name="text">
-      <string>每组每行一个下课时间（24 小时制 HH:MM）。
-程序只会按“今天星期几”匹配对应分组的课间；周日不归入任何分组，不会触发。
-到达下课时间后，若下方任意进程仍在运行，将弹出全屏“保持安静”页面；
-关闭该页面后会强制结束这些进程。</string>
+    <widget class="QScrollArea" name="scroll_area">
+     <property name="horizontalScrollBarPolicy">
+      <enum>Qt::ScrollBarAlwaysOff</enum>
      </property>
-     <property name="wordWrap">
+     <property name="frameShape">
+      <enum>QFrame::NoFrame</enum>
+     </property>
+     <property name="widgetResizable">
       <bool>true</bool>
      </property>
-     <property name="styleSheet">
-      <string notr="true">color: #666;</string>
-     </property>
+     <widget class="QWidget" name="scroll_contents">
+      <property name="geometry">
+       <rect>
+        <x>0</x>
+        <y>0</y>
+        <width>700</width>
+        <height>800</height>
+       </rect>
+      </property>
+      <layout class="QVBoxLayout" name="contents_layout">
+       <item>
+        <widget class="QCheckBox" name="enable_cb">
+         <property name="text">
+          <string>开启防拖堂功能</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="group_a_box">
+         <property name="title">
+          <string>周一 / 周三 / 周五 / 周六</string>
+         </property>
+         <layout class="QVBoxLayout" name="group_a_layout">
+          <item>
+           <widget class="QPlainTextEdit" name="group_a_edit">
+            <property name="minimumSize">
+             <size>
+              <width>0</width>
+              <height>100</height>
+             </size>
+            </property>
+            <property name="placeholderText">
+             <string>每行一个时间，例如：
+08:40
+09:30</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="group_b_box">
+         <property name="title">
+          <string>周二 / 周四</string>
+         </property>
+         <layout class="QVBoxLayout" name="group_b_layout">
+          <item>
+           <widget class="QPlainTextEdit" name="group_b_edit">
+            <property name="minimumSize">
+             <size>
+              <width>0</width>
+              <height>100</height>
+             </size>
+            </property>
+            <property name="placeholderText">
+             <string>每行一个时间，例如：
+08:40
+09:30</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <layout class="QHBoxLayout" name="proc_layout">
+         <item>
+          <widget class="QLabel" name="proc_label">
+           <property name="text">
+            <string>检测/结束的进程：</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QLineEdit" name="proc_edit">
+           <property name="placeholderText">
+            <string>wpp.exe, POWERPNT.EXE</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="behavior_box">
+         <property name="title">
+          <string>下课后的默认行为</string>
+         </property>
+         <layout class="QVBoxLayout" name="behavior_layout">
+          <item>
+           <widget class="QRadioButton" name="window_radio">
+            <property name="text">
+             <string>开启默认窗口：全屏显示“保持安静”页面（关闭后结束演示进程）</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QRadioButton" name="bsod_radio">
+            <property name="text">
+             <string>模拟 Windows 蓝屏（关闭后结束演示进程）</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QRadioButton" name="wer_radio">
+            <property name="text">
+             <string>模拟进程异常：弹出“正在向 microsoft 报告问题”并结束进程</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <layout class="QHBoxLayout" name="delay_layout">
+         <item>
+          <widget class="QLabel" name="delay_label">
+           <property name="text">
+            <string>下课后延迟</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QSpinBox" name="delay_spin">
+           <property name="minimum">
+            <number>0</number>
+           </property>
+           <property name="maximum">
+            <number>120</number>
+           </property>
+           <property name="value">
+            <number>0</number>
+           </property>
+           <property name="suffix">
+            <string> 分钟</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QLabel" name="delay_tip">
+           <property name="text">
+            <string>再显示防拖堂页面（0 表示下课后立即显示）</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <spacer name="delay_spacer">
+           <property name="orientation">
+            <enum>Qt::Horizontal</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>20</width>
+             <height>20</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
+        </layout>
+       </item>
+       <item>
+        <widget class="QLabel" name="cancel_hint">
+         <property name="text">
+          <string>下课但防拖堂窗口尚未弹出时（延迟等待期间），按 Ctrl + Shift + C 可取消本次弹窗。</string>
+         </property>
+         <property name="wordWrap">
+          <bool>true</bool>
+         </property>
+         <property name="styleSheet">
+          <string notr="true">color: #1a73e8;</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="hint">
+         <property name="text">
+          <string>每组每行一个下课时间（24 小时制 HH:MM）。
+程序只会按“今天星期几”匹配对应分组的课间；周日不归入任何分组，不会触发。
+到达下课时间后，若下方任意进程仍在运行，将按上方所选行为执行。
+关闭“保持安静”页面或蓝屏后会强制结束这些进程；模拟进程异常时则在弹出对话框的同时结束进程。</string>
+         </property>
+         <property name="wordWrap">
+          <bool>true</bool>
+         </property>
+         <property name="styleSheet">
+          <string notr="true">color: #666;</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <spacer name="bottom_spacer">
+         <property name="orientation">
+          <enum>Qt::Vertical</enum>
+         </property>
+         <property name="sizeHint" stdset="0">
+          <size>
+           <width>20</width>
+           <height>10</height>
+          </size>
+         </property>
+        </spacer>
+       </item>
+      </layout>
+     </widget>
     </widget>
    </item>
    <item>

@@ -13,6 +13,10 @@
   <property name="windowTitle">
    <string>随机点名器</string>
   </property>
+  <property name="windowIcon">
+   <iconset>
+    <normaloff>pet_icon.png</normaloff>pet_icon.png</iconset>
+  </property>
   <property name="styleSheet">
    <string notr="true">font-family: &quot;PingFang SC&quot;, &quot;Microsoft YaHei&quot;, &quot;Hiragino Sans GB&quot;, &quot;Noto Sans SC&quot;, system-ui, -apple-system, &quot;Segoe UI&quot;, sans-serif;
 QMainWindow { background-color: #ffffff; }</string>
@@ -86,6 +90,12 @@ QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; lef
          </item>
          <item>
           <widget class="QComboBox" name="mode_combo">
+           <property name="minimumSize">
+            <size>
+             <width>0</width>
+             <height>35</height>
+            </size>
+           </property>
            <property name="styleSheet">
             <string notr="true">QComboBox { font-size: 14px; color: #1c2430; background-color: #ffffff; border: 1px solid #d7e1ee; border-radius: 8px; padding: 0 12px; }
 QComboBox:hover { border-color: #c9dcf5; background-color: #fbfdff; }
@@ -93,12 +103,6 @@ QComboBox:focus { border-color: #4a90e2; background-color: #fbfdff; }
 QComboBox::drop-down { border: none; width: 24px; }
 QComboBox QAbstractItemView { background-color: #ffffff; border: 1px solid #e3eaf3; padding: 4px; outline: 0; color: #1c2430; selection-background-color: #eef5ff; selection-color: #1a73e8; }
 QComboBox QAbstractItemView::item { padding: 5px 8px; border-radius: 4px; }</string>
-           </property>
-           <property name="minimumSize">
-            <size>
-             <width>0</width>
-             <height>35</height>
-            </size>
            </property>
           </widget>
          </item>
@@ -114,12 +118,6 @@ QComboBox QAbstractItemView::item { padding: 5px 8px; border-radius: 4px; }</str
          </item>
          <item>
           <widget class="QSpinBox" name="count_spin">
-           <property name="styleSheet">
-            <string notr="true">QSpinBox { font-size: 14px; color: #1c2430; background-color: #ffffff; border: 1px solid #d7e1ee; border-radius: 8px; padding: 0 4px 0 10px; }
-QSpinBox:hover { border-color: #c9dcf5; }
-QSpinBox:focus { border-color: #4a90e2; background-color: #fbfdff; }
-QSpinBox::up-button, QSpinBox::down-button { width: 0; border: none; background-color: transparent; }</string>
-           </property>
            <property name="minimumSize">
             <size>
              <width>70</width>
@@ -131,6 +129,12 @@ QSpinBox::up-button, QSpinBox::down-button { width: 0; border: none; background-
              <width>70</width>
              <height>16777215</height>
             </size>
+           </property>
+           <property name="styleSheet">
+            <string notr="true">QSpinBox { font-size: 14px; color: #1c2430; background-color: #ffffff; border: 1px solid #d7e1ee; border-radius: 8px; padding: 0 4px 0 10px; }
+QSpinBox:hover { border-color: #c9dcf5; }
+QSpinBox:focus { border-color: #4a90e2; background-color: #fbfdff; }
+QSpinBox::up-button, QSpinBox::down-button { width: 0; border: none; background-color: transparent; }</string>
            </property>
            <property name="minimum">
             <number>1</number>
@@ -175,6 +179,12 @@ QSpinBox::up-button, QSpinBox::down-button { width: 0; border: none; background-
           </item>
           <item>
            <widget class="QComboBox" name="single_combo">
+            <property name="minimumSize">
+             <size>
+              <width>0</width>
+              <height>35</height>
+             </size>
+            </property>
             <property name="styleSheet">
              <string notr="true">QComboBox { font-size: 14px; color: #1c2430; background-color: #ffffff; border: 1px solid #d7e1ee; border-radius: 8px; padding: 0 12px; }
 QComboBox:hover { border-color: #c9dcf5; background-color: #fbfdff; }
@@ -182,12 +192,6 @@ QComboBox:focus { border-color: #4a90e2; background-color: #fbfdff; }
 QComboBox::drop-down { border: none; width: 24px; }
 QComboBox QAbstractItemView { background-color: #ffffff; border: 1px solid #e3eaf3; padding: 4px; outline: 0; color: #1c2430; selection-background-color: #eef5ff; selection-color: #1a73e8; }
 QComboBox QAbstractItemView::item { padding: 5px 8px; border-radius: 4px; }</string>
-            </property>
-            <property name="minimumSize">
-             <size>
-              <width>0</width>
-              <height>35</height>
-             </size>
             </property>
            </widget>
           </item>
@@ -343,7 +347,7 @@ QPushButton:pressed { background-color: #eef5ff; color: #1a73e8; }</string>
      <x>0</x>
      <y>0</y>
      <width>600</width>
-     <height>18</height>
+     <height>26</height>
     </rect>
    </property>
    <property name="styleSheet">
@@ -367,6 +371,7 @@ QMenu::separator { height: 1px; background-color: #e3eaf3; margin: 4px 10px; }</
     <property name="title">
      <string>帮助(&amp;H)</string>
     </property>
+    <addaction name="actionCheckUpdate"/>
     <addaction name="actionAbout"/>
    </widget>
    <addaction name="menuSettings"/>
@@ -385,6 +390,11 @@ QMenu::separator { height: 1px; background-color: #e3eaf3; margin: 4px 10px; }</
   <action name="actionAbout">
    <property name="text">
     <string>版本信息…</string>
+   </property>
+  </action>
+  <action name="actionCheckUpdate">
+   <property name="text">
+    <string>检查更新…</string>
    </property>
   </action>
  </widget>

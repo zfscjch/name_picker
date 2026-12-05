@@ -1,12 +1,18 @@
 # -*- coding: utf-8 -*-
 """防拖堂：检测下课时间与演示软件进程（WPS 演示 / PowerPoint 等），
-弹出全屏“保持安静”界面。
+在下课后按配置执行“防拖堂行为”。
 
 - 下课时间按星期分组：group_a = 周一/周三/周五/周六，group_b = 周二/周四；
   每个分组有自己的 times 列表，days 中的星期才生效；
   未出现在任何分组的星期（当前为周日）不触发。
 - 一天内多个时间点，每个时间点独立触发一次；跨天自动重置。
-- 关闭“保持安静”界面后，结束所有正在运行的演示进程。
+- 下课后可延迟 N 分钟再弹出防拖堂页面；延迟期间（窗口尚未激活）按
+  Ctrl+Shift+C 可取消本次弹窗。
+- 下课后的默认行为三选一（settings_dialog / dismiss_config.json 的 behavior）：
+    window —— 弹出全屏“保持安静”页面（关闭后结束演示进程）；
+    bsod   —— 模拟 Windows 蓝屏（关闭后结束演示进程）；
+    wer    —— 模拟进程异常，弹出“Windows 正在向 microsoft 报告问题”
+              对话框，并在弹出时结束目标演示进程。
 """
 import os
 import json
@@ -16,16 +22,31 @@ from datetime import datetime, time as dtime
 from PyQt5.QtCore import QObject, QTimer, Qt
 from PyQt5.QtGui import QKeySequence
 from PyQt5.QtWidgets import (
-    QApplication, QLabel, QShortcut, QVBoxLayout, QWidget,
+    QApplication, QHBoxLayout, QLabel, QProgressBar, QPushButton,
+    QShortcut, QVBoxLayout, QWidget,
 )
 
-from .hotkey import HotkeyListener, DEFAULT_HOTKEY
+from .hotkey import HotkeyListener, DEFAULT_HOTKEY, DEFAULT_CANCEL_HOTKEY
 from .config import ui_path
 from .widgets.pet_actions import ActionFish
 
 DISMISS_CONFIG_PATH = ui_path("dismiss_config.json")
 
 DEFAULT_PRESENTATION_PROCESSES = ["wpp.exe", "POWERPNT.EXE"]
+
+# 下课后的默认行为
+BEHAVIOR_WINDOW = "window"      # 全屏“保持安静”页面
+BEHAVIOR_BSOD = "bsod"          # 模拟 Windows 蓝屏
+BEHAVIOR_WER = "wer"            # 模拟进程异常 + “正在向 microsoft 报告问题”
+VALID_BEHAVIORS = (BEHAVIOR_WINDOW, BEHAVIOR_BSOD, BEHAVIOR_WER)
+DEFAULT_BEHAVIOR = BEHAVIOR_WINDOW
+
+# 下课后延迟多少分钟再显示防拖堂页面（0 = 立即）
+DEFAULT_DELAY_MINUTES = 0
+MAX_DELAY_MINUTES = 120
+
+# 取消快捷键（延迟等待期间取消防拖堂弹窗），固定为 Ctrl+Shift+C
+CANCEL_HOTKEY = DEFAULT_CANCEL_HOTKEY
 
 # 分组默认值（星期：0=周一 ... 6=周日）
 DEFAULT_DISMISS_GROUPS = {
@@ -50,7 +71,9 @@ DEFAULT_DISMISS_CONFIG = {
     "presentation_processes": list(DEFAULT_PRESENTATION_PROCESSES),
     "silence_title": "保持安静",
     "silence_hint": "上课已结束，请保持安静\n按 Esc 或 Ctrl+W 关闭本窗口",
-    "hotkey": DEFAULT_HOTKEY,        # 新增
+    "hotkey": DEFAULT_HOTKEY,        # 手动弹出防拖堂页面的快捷键
+    "behavior": DEFAULT_BEHAVIOR,    # 下课后的默认行为：window / bsod / wer
+    "delay_minutes": DEFAULT_DELAY_MINUTES,  # 下课后延迟多少分钟再显示
 }
 
 STARTUP_GRACE_SECONDS = 300
@@ -100,6 +123,8 @@ def default_dismiss_config() -> dict:
         "silence_title": DEFAULT_DISMISS_CONFIG["silence_title"],
         "silence_hint": DEFAULT_DISMISS_CONFIG["silence_hint"],
         "hotkey": DEFAULT_HOTKEY,
+        "behavior": DEFAULT_BEHAVIOR,
+        "delay_minutes": DEFAULT_DELAY_MINUTES,
     }
 
 
@@ -188,6 +213,20 @@ def load_dismiss_config() -> dict:
         cfg["silence_title"] = str(data["silence_title"])
     if "silence_hint" in data:
         cfg["silence_hint"] = str(data["silence_hint"])
+
+    # ---- 下课后的默认行为 window / bsod / wer ----
+    if "behavior" in data:
+        behavior = str(data.get("behavior", "")).strip().lower()
+        if behavior in VALID_BEHAVIORS:
+            cfg["behavior"] = behavior
+
+    # ---- 下课后延迟分钟数 ----
+    if "delay_minutes" in data:
+        try:
+            delay = int(data.get("delay_minutes", DEFAULT_DELAY_MINUTES))
+        except (TypeError, ValueError):
+            delay = DEFAULT_DELAY_MINUTES
+        cfg["delay_minutes"] = max(0, min(MAX_DELAY_MINUTES, delay))
     return cfg
 
 
@@ -361,12 +400,242 @@ class SilenceWindow(QWidget):
         super().closeEvent(event)
 
 
+# ---------- 模拟 Windows 蓝屏 ----------
+class BsodWindow(QWidget):
+    """模拟 Windows 蓝屏（BSOD）全屏界面。
+
+    - 全屏、无边框、置顶，视觉上模仿 Win11 蓝屏；
+    - “xx% 完成”自动走到 100%，随后自动关闭（另有总时长兜底）；
+    - 按 Esc / Ctrl+W 可提前退出模拟；
+    - 关闭后通过 on_close 回调结束目标演示进程。
+    """
+
+    AUTO_CLOSE_SECONDS = 40   # 总时长兜底，避免窗口永远关不掉
+
+    def __init__(self, on_close=None):
+        super().__init__(None)
+        self._on_close = on_close
+        self._closed = False
+        self._percent_value = 0
+
+        self.setWindowTitle("Windows")
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setStyleSheet("background-color: #0078d7;")
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(90, 70, 90, 70)
+        layout.setSpacing(26)
+
+        smile = QLabel(":(")
+        smile.setAlignment(Qt.AlignCenter)
+        smile.setStyleSheet(
+            "color: #ffffff; font-family: 'Segoe UI';"
+            "font-size: 120px; font-weight: 300;"
+        )
+
+        message = QLabel(
+            "你的电脑遇到问题，需要重新启动。\n"
+            "我们只收集某些错误信息，然后为你重新启动。"
+        )
+        message.setAlignment(Qt.AlignCenter)
+        message.setWordWrap(True)
+        message.setStyleSheet(
+            "color: #ffffff; font-family: 'Microsoft YaHei UI'; font-size: 30px;"
+        )
+
+        self._percent_label = QLabel("0% 完成")
+        self._percent_label.setAlignment(Qt.AlignCenter)
+        self._percent_label.setStyleSheet(
+            "color: #ffffff; font-family: 'Microsoft YaHei UI'; font-size: 22px;"
+        )
+
+        stop_code = QLabel(
+            "停止代码: CRITICAL_PROCESS_DIED\n\n"
+            "如需了解详细信息，请访问 https://www.windows.com/stopcode\n\n"
+            "（模拟蓝屏：按 Esc 退出）"
+        )
+        stop_code.setAlignment(Qt.AlignCenter)
+        stop_code.setWordWrap(True)
+        stop_code.setStyleSheet(
+            "color: #bcd9f5; font-family: 'Microsoft YaHei UI'; font-size: 15px;"
+        )
+
+        layout.addStretch(1)
+        layout.addWidget(smile)
+        layout.addWidget(message)
+        layout.addWidget(self._percent_label)
+        layout.addSpacing(24)
+        layout.addWidget(stop_code)
+        layout.addStretch(1)
+
+        self._percent_timer = QTimer(self)
+        self._percent_timer.setInterval(120)
+        self._percent_timer.timeout.connect(self._advance_percent)
+        self._percent_timer.start()
+
+        self._auto_close_timer = QTimer(self)
+        self._auto_close_timer.setSingleShot(True)
+        self._auto_close_timer.timeout.connect(self.close)
+        self._auto_close_timer.start(self.AUTO_CLOSE_SECONDS * 1000)
+
+    def _advance_percent(self):
+        self._percent_value = min(100, self._percent_value + 1)
+        self._percent_label.setText(f"{self._percent_value}% 完成")
+        if self._percent_value >= 100:
+            self._percent_timer.stop()
+            # 100% 后停留 2 秒再自动关闭
+            QTimer.singleShot(2000, self.close)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self.close()
+            return
+        if event.modifiers() & Qt.ControlModifier and event.key() == Qt.Key_W:
+            self.close()
+            return
+        super().keyPressEvent(event)
+
+    def closeEvent(self, event):
+        try:
+            self._percent_timer.stop()
+            self._auto_close_timer.stop()
+        except Exception:
+            pass
+        if not self._closed:
+            self._closed = True
+            if self._on_close:
+                try:
+                    self._on_close()
+                except Exception:
+                    pass
+        super().closeEvent(event)
+
+
+# ---------- 模拟进程异常（Windows 错误报告） ----------
+class WerWindow(QWidget):
+    """模拟 Windows“正在向 microsoft 报告问题”对话框。
+
+    调用方（DismissGuard）会在弹出本窗口的同时结束目标演示进程，这里只负责
+    显示一个足够像 Windows 错误报告（WER）的界面，并在若干秒后自动关闭。
+    """
+
+    AUTO_CLOSE_SECONDS = 12
+
+    def __init__(self, process_name: str = "", on_close=None):
+        super().__init__(None)
+        self._on_close = on_close
+        self._closed = False
+
+        self.setWindowTitle("Windows 正在向 microsoft 报告问题")
+        self.setWindowFlags(
+            Qt.Window | Qt.WindowStaysOnTopHint
+            | Qt.CustomizeWindowHint | Qt.WindowTitleHint
+            | Qt.WindowCloseButtonHint
+        )
+        self.setFixedSize(520, 320)
+        self.setStyleSheet(
+            "QWidget { background-color: #f0f0f0; }"
+            "QLabel { background: transparent; color: #1f1f1f;"
+            " font-family: 'Microsoft YaHei UI'; }"
+            "QPushButton { background-color: #e1e1e1; border: 1px solid #adadad;"
+            " padding: 5px 18px; min-width: 96px; font-size: 13px; }"
+            "QPushButton:hover { background-color: #e5f1fb; border-color: #0078d7; }"
+            "QProgressBar { border: 1px solid #9d9d9d; background: #ffffff;"
+            " height: 16px; }"
+            "QProgressBar::chunk { background-color: #06b025; }"
+        )
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(26, 22, 26, 18)
+        layout.setSpacing(14)
+
+        header = QHBoxLayout()
+        header.setSpacing(14)
+
+        icon = QLabel("✕")
+        icon.setFixedSize(44, 44)
+        icon.setAlignment(Qt.AlignCenter)
+        icon.setStyleSheet(
+            "background-color: #d9534f; color: #ffffff; border-radius: 22px;"
+            " font-size: 26px; font-weight: bold;"
+        )
+        header.addWidget(icon)
+
+        title_box = QVBoxLayout()
+        title_box.setSpacing(2)
+        title = QLabel(
+            f"{process_name or '演示程序'} 已停止工作"
+        )
+        title.setStyleSheet("font-size: 17px; font-weight: bold;")
+        subtitle = QLabel("Windows 正在向 microsoft 报告问题")
+        subtitle.setStyleSheet("font-size: 14px; color: #333333;")
+        title_box.addWidget(title)
+        title_box.addWidget(subtitle)
+        header.addLayout(title_box, 1)
+        layout.addLayout(header)
+
+        detail = QLabel(
+            "Windows 正在向 microsoft 报告问题。\n"
+            "如果找到解决方案，Windows 将在下次登录时通知你。\n\n"
+            "正在检查该问题的解决方案…"
+        )
+        detail.setWordWrap(True)
+        detail.setStyleSheet("font-size: 13px; color: #333333;")
+        layout.addWidget(detail)
+
+        self._progress = QProgressBar(self)
+        self._progress.setRange(0, 0)   # 不确定进度：WER 的滚动条效果
+        self._progress.setTextVisible(False)
+        layout.addWidget(self._progress)
+
+        layout.addStretch(1)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        close_btn = QPushButton("关闭程序", self)
+        close_btn.clicked.connect(self.close)
+        buttons.addWidget(close_btn)
+        layout.addLayout(buttons)
+
+        self._auto_close_timer = QTimer(self)
+        self._auto_close_timer.setSingleShot(True)
+        self._auto_close_timer.timeout.connect(self.close)
+        self._auto_close_timer.start(self.AUTO_CLOSE_SECONDS * 1000)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self.close()
+            return
+        super().keyPressEvent(event)
+
+    def closeEvent(self, event):
+        try:
+            self._auto_close_timer.stop()
+        except Exception:
+            pass
+        if not self._closed:
+            self._closed = True
+            if self._on_close:
+                try:
+                    self._on_close()
+                except Exception:
+                    pass
+        super().closeEvent(event)
+
+
 # ---------- 后台守卫 ----------
 class DismissGuard(QObject):
     """按星期分组的下课时间守卫。
 
     每个 (日期, 时间点) 独立触发一次；跨天自动清空已处理记录。
     触发时只根据“今天星期几”所归属分组的时间列表判断。
+
+    触发流程：
+      1. 到达下课时间且演示进程仍在运行 -> 把任务挂起（_pending）；
+      2. 若配置了延迟分钟数，则等待 N 分钟再执行；否则下一个事件循环执行；
+      3. 延迟期间（防拖堂窗口尚未激活）按 Ctrl+Shift+C 可取消挂起任务；
+      4. 执行时按 behavior 弹出“保持安静”页 / 蓝屏 / WER 对话框。
     """
 
     def __init__(self, parent=None):
@@ -374,8 +643,11 @@ class DismissGuard(QObject):
         self.cfg = load_dismiss_config()
         self._handled = set()          # "YYYY-MM-DD HH:MM"
         self._last_date = None
-        self._silence_window = None
+        self._active_window = None     # 当前正在显示的防拖堂窗口
+        self._active_behavior = None   # 当前窗口对应的行为
         self._pending_processes = []
+        self._pending = None           # 已到时间、等待延迟结束后执行的任务
+        self._pending_timer = None     # 延迟倒计时（单次）
 
         self._timer = QTimer(self)
         self._timer.setInterval(self._interval_ms())
@@ -389,6 +661,19 @@ class DismissGuard(QObject):
         except (TypeError, ValueError):
             sec = 3
         return max(1, sec) * 1000
+
+    def _behavior(self) -> str:
+        value = self.cfg.get("behavior", DEFAULT_BEHAVIOR)
+        if isinstance(value, str) and value.strip().lower() in VALID_BEHAVIORS:
+            return value.strip().lower()
+        return DEFAULT_BEHAVIOR
+
+    def _delay_seconds(self) -> int:
+        try:
+            minutes = int(self.cfg.get("delay_minutes", DEFAULT_DELAY_MINUTES))
+        except (TypeError, ValueError):
+            minutes = DEFAULT_DELAY_MINUTES
+        return max(0, min(MAX_DELAY_MINUTES, minutes)) * 60
 
     def _groups(self) -> dict:
         groups = self.cfg.get("dismiss_times")
@@ -421,21 +706,29 @@ class DismissGuard(QObject):
 
     def stop(self):
         self._timer.stop()
+        self._cancel_pending("程序退出")
         self._stop_hotkey_listener()
 
     def reload_config(self):
         self.cfg = load_dismiss_config()
         self._timer.setInterval(self._interval_ms())
+        self._cancel_pending("配置已更新")   # 延迟任务按新配置重新计时
+        # 保留当天已经触发过的时间点，避免改设置后同一节课重复弹窗
+        old_handled = set(self._handled)
+        today = datetime.now().date().isoformat()
         self._init_handled_on_start()
+        self._handled |= {k for k in old_handled if k.startswith(today)}
         self._start_hotkey_listener()      # 快捷键可能被改，重启监听
 
     def close_silence_window(self):
-        if self._silence_window is not None:
+        """关闭当前正在显示的防拖堂窗口（保持安静 / 蓝屏 / WER）。"""
+        if self._active_window is not None:
             try:
-                self._silence_window.close()
+                self._active_window.close()
             except Exception:
                 pass
-            self._silence_window = None
+            self._active_window = None
+            self._active_behavior = None
 
     # ---------- 全局快捷键 ----------
     def _hotkey_string(self) -> str:
@@ -446,10 +739,13 @@ class DismissGuard(QObject):
         return DEFAULT_HOTKEY
 
     def _start_hotkey_listener(self):
-        """(重新)启动全局快捷键监听。"""
+        """(重新)启动全局快捷键监听（弹窗键 + 取消键 Ctrl+Shift+C）。"""
         self._stop_hotkey_listener()
-        listener = HotkeyListener(self._hotkey_string(), parent=self)
+        listener = HotkeyListener(
+            self._hotkey_string(), cancel_hotkey=CANCEL_HOTKEY, parent=self,
+        )
         listener.triggered.connect(self._on_hotkey_triggered)
+        listener.cancel_triggered.connect(self._on_cancel_hotkey)
         listener.error_occurred.connect(
             lambda msg: print(f"[防拖堂] 全局快捷键监听失败：{msg}")
         )
@@ -465,30 +761,70 @@ class DismissGuard(QObject):
             self._hotkey_listener = None
 
     def _on_hotkey_triggered(self):
-        """主线程槽函数：快捷键触发时弹出保持安静窗口。
+        """主线程槽函数：快捷键触发时立即弹出防拖堂窗口。
 
         行为约定（与自动触发保持一致）：
           - 不受 cfg["enabled"] 影响（用户显式按键就是要弹）；
-          - 若已有窗口，_show_silence() 会自动 raise，不会重复创建；
-          - 关闭窗口后仍会按配置结束演示进程（与自动触发一致）。
-        如不希望关闭后结束演示进程，可把下面这行改为 self._pending_processes = []
+          - 先取消挂起的延迟任务，避免重复弹窗；
+          - 按当前配置的 behavior 弹出对应界面；
+          - 关闭窗口后仍会按配置结束演示进程（WER 在弹出时已结束）。
         """
+        self._cancel_pending("手动触发")
         self._pending_processes = self._presentation_processes()
-        self._show_silence()
+        self._start_behavior(self._behavior())
+
+    def _on_cancel_hotkey(self):
+        """主线程槽函数：Ctrl+Shift+C 取消尚未弹出的防拖堂任务。"""
+        if self._cancel_pending("按下 Ctrl+Shift+C"):
+            self._notify("已取消防拖堂弹窗")
 
     # ---------- 内部 ----------
+    def _cancel_pending(self, reason: str = "") -> bool:
+        """取消挂起的延迟任务；返回是否有任务被取消。"""
+        if self._pending is None and not (
+            self._pending_timer is not None and self._pending_timer.isActive()
+        ):
+            return False
+        if self._pending_timer is not None:
+            self._pending_timer.stop()
+        self._pending = None
+        if reason:
+            print(f"[防拖堂] 已取消待执行的防拖堂任务（{reason}）")
+        return True
+
+    def _notify(self, text: str):
+        """尽量用桌宠气泡提示一下，失败则忽略。"""
+        parent = self.parent()
+        say = getattr(parent, "_pet_say", None)
+        if callable(say):
+            try:
+                say(text, 4)
+                return
+            except Exception:
+                pass
+        print(f"[防拖堂] {text}")
+
+    def _pending_timer_start(self, seconds: int):
+        if self._pending_timer is None:
+            self._pending_timer = QTimer(self)
+            self._pending_timer.setSingleShot(True)
+            self._pending_timer.timeout.connect(self._fire_pending)
+        self._pending_timer.start(max(0, int(seconds)) * 1000)
+
     def _init_handled_on_start(self):
         """按“今天星期几”取当天时间列表；把已过去较久的标记为已处理。"""
         now = datetime.now()
         today = now.date().isoformat()
         self._last_date = today
         self._handled = set()
+        # 延迟弹窗时，“刚下课但还在等待延迟”的时间点也不应被当成已过期
+        grace = STARTUP_GRACE_SECONDS + self._delay_seconds()
         for t_str in self._times_for_weekday(now.weekday()):
             t = parse_time(t_str)
             if t is None:
                 continue
             target_dt = datetime.combine(now.date(), t)
-            if (now - target_dt).total_seconds() > STARTUP_GRACE_SECONDS:
+            if (now - target_dt).total_seconds() > grace:
                 self._handled.add(f"{today} {t_str}")
 
     def _tick(self):
@@ -521,35 +857,128 @@ class DismissGuard(QObject):
 
             self._handled.add(key)
 
-            if self._silence_window is not None:
+            if self._active_window is not None:
+                continue
+            if self._pending is not None:
+                # 已有一个等待延迟执行的任务，不重复排队
                 continue
 
             if is_any_process_running(processes):
-                self._pending_processes = list(processes)
-                self._show_silence()
+                self._pending = {
+                    "key": key,
+                    "processes": list(processes),
+                }
+                delay = self._delay_seconds()
+                if delay > 0:
+                    print(f"[防拖堂] {t_str} 已下课，"
+                          f"{delay // 60} 分钟后显示防拖堂页面"
+                          f"（Ctrl+Shift+C 可取消）")
+                self._pending_timer_start(delay)
                 break
 
+    def _fire_pending(self):
+        """延迟结束（或延迟为 0 时的下一轮事件循环）执行挂起的防拖堂任务。"""
+        pending = self._pending
+        self._pending = None
+        if pending is None:
+            return
+        if self._active_window is not None:
+            return
+
+        procs = list(pending.get("processes") or self._presentation_processes())
+
+        # 延迟期间演示进程可能已经退出：此时说明没有拖堂，不再弹窗
+        if procs and not is_any_process_running(procs):
+            print("[防拖堂] 延迟结束时演示进程已退出，取消本次弹窗")
+            return
+
+        self._pending_processes = procs
+        self._start_behavior(self._behavior())
+
+    def _start_behavior(self, behavior: str):
+        """按 behavior 打开对应的防拖堂界面。"""
+        if behavior == BEHAVIOR_BSOD:
+            self._show_bsod()
+        elif behavior == BEHAVIOR_WER:
+            self._show_wer()
+        else:
+            self._show_silence()
+
+    def _focus_existing(self) -> bool:
+        """已有窗口时置顶并返回 True。"""
+        if self._active_window is None:
+            return False
+        try:
+            self._active_window.raise_()
+            self._active_window.activateWindow()
+        except Exception:
+            pass
+        return True
+
     def _show_silence(self):
-        if self._silence_window is not None:
-            try:
-                self._silence_window.raise_()
-                self._silence_window.activateWindow()
-            except Exception:
-                pass
+        if self._focus_existing():
             return
 
         title = str(self.cfg.get("silence_title") or "保持安静")
         hint = str(self.cfg.get("silence_hint") or "")
-        self._silence_window = SilenceWindow(
-            title=title, hint=hint, on_close=self._on_silence_closed,
+        self._active_window = SilenceWindow(
+            title=title, hint=hint, on_close=self._on_behavior_closed,
         )
-        self._silence_window.showFullScreen()
-        self._silence_window.raise_()
-        self._silence_window.activateWindow()
-        self._silence_window.setFocus()
+        self._active_behavior = BEHAVIOR_WINDOW
+        self._active_window.showFullScreen()
+        self._active_window.raise_()
+        self._active_window.activateWindow()
+        self._active_window.setFocus()
 
-    def _on_silence_closed(self):
-        self._silence_window = None
+    def _show_bsod(self):
+        if self._focus_existing():
+            return
+        self._active_window = BsodWindow(on_close=self._on_behavior_closed)
+        self._active_behavior = BEHAVIOR_BSOD
+        self._active_window.showFullScreen()
+        self._active_window.raise_()
+        self._active_window.activateWindow()
+        self._active_window.setFocus()
+
+    def _show_wer(self):
+        if self._focus_existing():
+            return
+
+        procs = self._pending_processes or self._presentation_processes()
+        process_name = procs[0] if procs else "演示程序"
+
+        # 需求：模拟进程异常时立即结束目标进程，再显示“正在向 microsoft 报告问题”
+        killed = kill_processes(procs)
+        self._pending_processes = []
+        print(f"[防拖堂] 模拟进程异常：已结束 {procs}（成功={killed}）")
+
+        self._active_window = WerWindow(
+            process_name=process_name, on_close=self._on_behavior_closed,
+        )
+        self._active_behavior = BEHAVIOR_WER
+        self._active_window.show()
+        self._active_window.raise_()
+        self._active_window.activateWindow()
+        # 居中显示
+        try:
+            screen = QApplication.primaryScreen().availableGeometry()
+            self._active_window.move(
+                screen.center().x() - self._active_window.width() // 2,
+                screen.center().y() - self._active_window.height() // 2,
+            )
+        except Exception:
+            pass
+
+    def _on_behavior_closed(self):
+        behavior = self._active_behavior
+        self._active_window = None
+        self._active_behavior = None
+
+        if behavior == BEHAVIOR_WER:
+            # WER 在弹出时已结束进程，这里不再重复
+            self._pending_processes = []
+            return
+
         procs = self._pending_processes or self._presentation_processes()
         self._pending_processes = []
         kill_processes(procs)
