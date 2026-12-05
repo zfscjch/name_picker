@@ -19,7 +19,7 @@ from ..config import (
     PET_SIZE_RATIO, PET_SIZE_MIN, PET_SIZE_MAX, ui_path,
 )
 from ..pet_config import load_pet_config
-from ..autostart import set_autostart, is_autostart_enabled
+from ..autostart import set_autostart, is_autostart_enabled, last_error
 from .speech_bubble import SpeechBubble
 from .pet_result import PetResultDialog
 from .pet_actions import (
@@ -1200,8 +1200,36 @@ class FishPet(QWidget):
 
     def _toggle_autostart(self, checked: bool):
         ok = set_autostart(checked)
-        if not ok and os.name == "nt":
-            QMessageBox.warning(self, "提示", "设置开机自启失败（可能被安全软件拦截）。")
+
+        # 勾选状态以真实结果为准（失败时不要显示成已开启/已关闭）
+        action = self.sender()
+        if isinstance(action, QAction):
+            action.setChecked(is_autostart_enabled())
+
+        if ok or os.name != "nt":
+            return
+
+        message = "设置开机自启失败（可能被安全软件拦截）。"
+        detail = last_error()
+        if detail:
+            message += f"\n\n详细信息：{detail}"
+        message += (
+            "\n\n可尝试：\n"
+            "1. 右键以管理员身份运行本程序后再开启；\n"
+            "2. 把程序目录加入安全软件白名单；\n"
+            "3. 点击“打开启动文件夹”，把程序（或快捷方式）拖进去。"
+        )
+
+        box = QMessageBox(self)
+        box.setWindowTitle("提示")
+        box.setIcon(QMessageBox.Warning)
+        box.setText(message)
+        open_btn = box.addButton("打开启动文件夹", QMessageBox.ActionRole)
+        box.addButton(QMessageBox.Ok)
+        box.exec_()
+        if box.clickedButton() is open_btn:
+            from ..autostart import open_startup_folder
+            open_startup_folder()
 
     def _quit(self):
         self.owner.shutdown_app()

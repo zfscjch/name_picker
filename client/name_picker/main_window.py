@@ -14,7 +14,7 @@ from PyQt5.QtWidgets import (
 
 from .config import (
     DEFAULT_GROUP, DEFAULT_WEIGHT, CURRENT_VERSION, BASE_DIR, ui_path,
-    ensure_default_configs,
+    ensure_default_configs, app_icon,
 )
 from .utils import weighted_sample
 from .plugins import PluginManager
@@ -30,6 +30,12 @@ class NamePickerUI(QMainWindow, MainUIForm):
     def __init__(self):
         super().__init__()
         self.setupUi(self)
+
+        # 打包后 .ui 里的相对图标路径会按工作目录解析而失效，
+        # 这里统一用 _MEIPASS/BASE_DIR 的绝对路径设置窗口图标（标题栏 + 任务栏）
+        icon = app_icon()
+        if not icon.isNull():
+            self.setWindowIcon(icon)
 
         # 首次运行没有配置文件时，自动生成默认的 pet_config.json / dismiss_config.json
         ensure_default_configs()
@@ -214,8 +220,8 @@ class NamePickerUI(QMainWindow, MainUIForm):
             self._pet = None
 
         try:
-            from .autostart import set_autostart
-            set_autostart(True)
+            from .autostart import ensure_autostart
+            ensure_autostart()
         except Exception:
             pass
 

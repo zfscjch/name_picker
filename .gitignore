@@ -2,6 +2,7 @@ client/dismiss_config.json
 client/name_picker_data.json
 client/pet_config.json
 client/plugins_config.json
+client/autostart_state.json
 client/create_versionfile.py
 client/versionfile.txt
 client/pack.bat

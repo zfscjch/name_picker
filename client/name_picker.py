@@ -4,11 +4,14 @@ import sys
 
 from PyQt5.QtWidgets import QApplication
 
+from name_picker.config import app_icon
 from name_picker.main_window import NamePickerUI
 
 
 def main():
     app = QApplication(sys.argv)
+    # 应用级图标：任务栏 / 未单独设置图标的子窗口都会使用它
+    app.setWindowIcon(app_icon())
 
     if '--version' in app.arguments():
         from name_picker import __version__
