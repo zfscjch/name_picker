@@ -14,7 +14,7 @@ from PyQt5.QtWidgets import (
 
 from .config import (
     DEFAULT_GROUP, DEFAULT_WEIGHT, CURRENT_VERSION, BASE_DIR, ui_path,
-    ensure_default_configs, app_icon,
+    ensure_default_configs, app_icon, REPORT_ISSUE_URL,
 )
 from .utils import weighted_sample
 from .plugins import PluginManager
@@ -120,7 +120,7 @@ class NamePickerUI(QMainWindow, MainUIForm):
                 pass
 
         # ---- 帮助 / 版本菜单 ----
-        # 帮助菜单中固定包含：检查更新…、版本信息…
+        # 帮助菜单中固定包含：报告问题、检查更新…、版本信息…
         help_menu = getattr(self, "menuHelp", None)
         check_update = getattr(self, "actionCheckUpdate", None)
         about = getattr(self, "actionAbout", None)
@@ -131,6 +131,13 @@ class NamePickerUI(QMainWindow, MainUIForm):
             except Exception:
                 help_menu = None
 
+        # 帮助 → 报告问题：打开官网反馈页面
+        report = getattr(self, "actionReportIssue", None)
+        if report is None and help_menu is not None:
+            report = help_menu.addAction("报告问题")
+        if report is not None:
+            report.triggered.connect(self._open_report_issue)
+
         if check_update is None and help_menu is not None:
             check_update = help_menu.addAction("检查更新…")
         if check_update is not None:
@@ -140,6 +147,14 @@ class NamePickerUI(QMainWindow, MainUIForm):
             about = help_menu.addAction("版本信息…")
         if about is not None:
             about.triggered.connect(self.show_about_dialog)
+
+    def _open_report_issue(self):
+        """打开官网反馈页面（“帮助 → 报告问题”）。"""
+        if not QDesktopServices.openUrl(QUrl(REPORT_ISSUE_URL)):
+            QMessageBox.information(
+                self, "报告问题",
+                f"无法自动打开浏览器，请手动访问：\n{REPORT_ISSUE_URL}",
+            )
 
     def _check_update(self):
         """手动检查更新（“帮助 → 检查更新…”）。"""

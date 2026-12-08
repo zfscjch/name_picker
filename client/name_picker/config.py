@@ -58,6 +58,9 @@ CONFIG = {
 CURRENT_VERSION = CONFIG["version"]
 UPDATE_API_URL = CONFIG["update_api_url"]
 
+# “帮助 → 报告问题”打开的官网反馈页面
+REPORT_ISSUE_URL = "https://www.cjchcoderchat.site:8080/#suggest"
+
 
 def ensure_default_configs() -> None:
     """首次运行且没有配置文件时，自动生成默认的 pet_config.json / dismiss_config.json。

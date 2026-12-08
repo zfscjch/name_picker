@@ -371,6 +371,7 @@ QMenu::separator { height: 1px; background-color: #e3eaf3; margin: 4px 10px; }</
     <property name="title">
      <string>帮助(&amp;H)</string>
     </property>
+    <addaction name="actionReportIssue"/>
     <addaction name="actionCheckUpdate"/>
     <addaction name="actionAbout"/>
    </widget>
@@ -395,6 +396,11 @@ QMenu::separator { height: 1px; background-color: #e3eaf3; margin: 4px 10px; }</
   <action name="actionCheckUpdate">
    <property name="text">
     <string>检查更新…</string>
+   </property>
+  </action>
+  <action name="actionReportIssue">
+   <property name="text">
+    <string>报告问题</string>
    </property>
   </action>
  </widget>
