@@ -5,7 +5,13 @@
 - 下课时间按星期分组：group_a = 周一/周三/周五/周六，group_b = 周二/周四；
   每个分组有自己的 times 列表，days 中的星期才生效；
   未出现在任何分组的星期（当前为周日）不触发。
-- 一天内多个时间点，每个时间点独立触发一次；跨天自动重置。
+- 也可按学科触发：subject_schedule.json 用
+  {"学科": [{"weekday": "Mon", "time": "HH:MM-HH:MM"}, ...]}
+  记录各学科在周几、每节课的上课/下课时间；dismiss_config.json 的
+  subject_dismiss_enabled 列出在下课时启用防拖堂的学科（可多选）。
+  当天星期几匹配的课程结束后，与按星期的下课时间一样走后续流程。
+- 一天内多个时间点，每个时间点独立触发一次（同一分钟的多个来源只触发
+  一次）；跨天自动重置。
 - 下课后可延迟 N 分钟再弹出防拖堂页面；延迟期间（窗口尚未激活）按
   Ctrl+Shift+C 可取消本次弹窗。
 - 下课后的默认行为三选一（settings_dialog / dismiss_config.json 的 behavior）：
@@ -31,6 +37,8 @@ from .config import ui_path
 from .widgets.pet_actions import ActionFish
 
 DISMISS_CONFIG_PATH = ui_path("dismiss_config.json")
+# 课程表：{"学科": ["HH:MM-HH:MM", ...]}，与 dismiss_config.json 分开存放
+SUBJECT_SCHEDULE_PATH = ui_path("subject_schedule.json")
 
 DEFAULT_PRESENTATION_PROCESSES = ["wpp.exe", "POWERPNT.EXE"]
 
@@ -74,6 +82,7 @@ DEFAULT_DISMISS_CONFIG = {
     "hotkey": DEFAULT_HOTKEY,        # 手动弹出防拖堂页面的快捷键
     "behavior": DEFAULT_BEHAVIOR,    # 下课后的默认行为：window / bsod / wer
     "delay_minutes": DEFAULT_DELAY_MINUTES,  # 下课后延迟多少分钟再显示
+    "subject_dismiss_enabled": [],   # 下课时启用防拖堂的学科（需出现在课程表中）
 }
 
 STARTUP_GRACE_SECONDS = 300
@@ -125,6 +134,7 @@ def default_dismiss_config() -> dict:
         "hotkey": DEFAULT_HOTKEY,
         "behavior": DEFAULT_BEHAVIOR,
         "delay_minutes": DEFAULT_DELAY_MINUTES,
+        "subject_dismiss_enabled": [],
     }
 
 
@@ -227,6 +237,20 @@ def load_dismiss_config() -> dict:
         except (TypeError, ValueError):
             delay = DEFAULT_DELAY_MINUTES
         cfg["delay_minutes"] = max(0, min(MAX_DELAY_MINUTES, delay))
+
+    # ---- 下课时启用防拖堂的学科 ----
+    enabled_subjects = data.get("subject_dismiss_enabled")
+    if isinstance(enabled_subjects, list):
+        subjects = []
+        for x in enabled_subjects:
+            name = str(x).strip()
+            if name and name not in subjects:
+                subjects.append(name)
+        cfg["subject_dismiss_enabled"] = subjects
+    elif isinstance(enabled_subjects, str):
+        subjects = [s.strip() for s in enabled_subjects.replace("，", ",").split(",")
+                    if s.strip()]
+        cfg["subject_dismiss_enabled"] = subjects
     return cfg
 
 
@@ -250,13 +274,246 @@ def ensure_dismiss_config() -> bool:
 def parse_time(text: str):
     """把 'HH:MM' 解析成 datetime.time，失败返回 None。"""
     try:
-        h, m = str(text).strip().split(":")
-        h, m = int(h), int(m)
+        h, m = str(text).strip().replace("：", ":").split(":")
+        h, m = int(h.strip()), int(m.strip())
         if not (0 <= h <= 23 and 0 <= m <= 59):
             return None
         return dtime(h, m)
     except Exception:
         return None
+
+
+# ---------- 按学科课程表 ----------
+_PERIOD_SEPARATORS = ("-", "~", "－", "—")
+
+# 星期：0=周一 … 6=周日；课程表里的 weekday 用英文缩写（也兼容全名 / 中文）
+WEEKDAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_WEEKDAY_ALIASES = {
+    "mon": 0, "monday": 0, "周一": 0, "星期一": 0,
+    "tue": 1, "tues": 1, "tuesday": 1, "周二": 1, "星期二": 1,
+    "wed": 2, "wednesday": 2, "周三": 2, "星期三": 2,
+    "thu": 3, "thur": 3, "thurs": 3, "thursday": 3, "周四": 3, "星期四": 3,
+    "fri": 4, "friday": 4, "周五": 4, "星期五": 4,
+    "sat": 5, "saturday": 5, "周六": 5, "星期六": 5,
+    "sun": 6, "sunday": 6, "周日": 6, "周天": 6, "星期日": 6, "星期天": 6,
+}
+
+
+def parse_weekday(value):
+    """把 'Mon' / 'monday' / '周一' / 0-6 解析成 0=周一…6=周日，失败返回 None。"""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if 0 <= value <= 6 else None
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    if raw.isdigit():
+        d = int(raw)
+        return d if 0 <= d <= 6 else None
+    return _WEEKDAY_ALIASES.get(raw.lower())
+
+
+_WEEKDAY_SEPARATORS = ("/", "、", ",", "，")
+
+
+def parse_weekdays(value):
+    """把单个 weekday、'Mon/Wed'、或数组解析成 [0..6]；有任一非法值返回 None。"""
+    if isinstance(value, (list, tuple)):
+        items = list(value)
+    elif isinstance(value, str) and any(sep in value for sep in _WEEKDAY_SEPARATORS):
+        raw = value
+        for sep in _WEEKDAY_SEPARATORS:
+            raw = raw.replace(sep, "/")
+        items = [x for x in raw.split("/") if x.strip()]
+    else:
+        items = [value]
+    if not items:
+        return None
+    result = []
+    for item in items:
+        wd = parse_weekday(item)
+        if wd is None:
+            return None
+        if wd not in result:
+            result.append(wd)
+    return result
+
+
+def parse_period(text):
+    """把 'HH:MM-HH:MM' 解析成 (上课时间, 下课时间)，失败返回 None。
+
+    下课时必须晚于上课时间（不支持跨零点的一节课）。
+    """
+    if not isinstance(text, str):
+        return None
+    raw = text.strip().replace(" ", "")
+    for sep in _PERIOD_SEPARATORS:
+        if sep in raw:
+            left, right = raw.split(sep, 1)
+            start = parse_time(left)
+            end = parse_time(right)
+            if start is None or end is None or end <= start:
+                return None
+            return start, end
+    return None
+
+
+def normalize_period(text):
+    """把一节课的时间规范成 'HH:MM-HH:MM'，失败返回 None。"""
+    parsed = parse_period(text)
+    if parsed is None:
+        return None
+    start, end = parsed
+    return (f"{start.hour:02d}:{start.minute:02d}"
+            f"-{end.hour:02d}:{end.minute:02d}")
+
+
+def _lesson_entries(raw):
+    """把某学科的课程数据展开成 [(weekday原值, 时间原值, 是否旧格式), ...]。
+
+    支持三种写法：
+      - {"weekday": "Mon", "time": "08:00-08:40"}（单节课对象）
+      - [{"weekday": "Mon", "time": "..."}, ...]（多节课数组，推荐）
+      - ["08:00-08:40", ...]（旧格式：只有时间，按每天生效处理）
+    无法识别时返回 None。
+    """
+    if isinstance(raw, dict):
+        raw = [raw]
+    if not isinstance(raw, list):
+        return None
+    entries = []
+    for item in raw:
+        if isinstance(item, str):
+            entries.append((None, item, True))
+        elif isinstance(item, dict):
+            weekday = item.get("weekday", item.get("day"))
+            entries.append((weekday, item.get("time"), False))
+        else:
+            return None
+    return entries
+
+
+def normalize_subject_schedule(raw) -> dict:
+    """宽松地把 JSON 数据规范化为 {学科: [{"weekday": ..., "time": ...}, ...]}。"""
+    result = {}
+    if not isinstance(raw, dict):
+        return result
+    for subject, raw_lessons in raw.items():
+        name = str(subject).strip()
+        if not name:
+            continue
+        entries = _lesson_entries(raw_lessons)
+        if not entries:
+            continue
+        items = []
+        for weekday_raw, time_raw, legacy in entries:
+            norm = normalize_period(time_raw)
+            if norm is None:
+                continue
+            if legacy:
+                weekdays = list(WEEKDAY_NAMES)
+            else:
+                wds = parse_weekdays(weekday_raw)
+                if wds is None:
+                    continue
+                weekdays = [WEEKDAY_NAMES[wd] for wd in wds]
+            for wd_name in weekdays:
+                item = {"weekday": wd_name, "time": norm}
+                if item not in items:
+                    items.append(item)
+        if items:
+            result[name] = items
+    return result
+
+
+def validate_subject_schedule(raw):
+    """严格校验课程表数据，返回 (normalized, error)。
+
+    normalized 为 {学科: [{"weekday": "Mon", "time": "HH:MM-HH:MM"}, ...]}；
+    error 为 None 或错误说明。
+    """
+    if not isinstance(raw, dict):
+        return None, (
+            "课程表必须是 JSON 对象，例如 "
+            '{"语文": [{"weekday": "Mon", "time": "08:00-08:40"}]}。'
+        )
+    normalized = {}
+    for subject, raw_lessons in raw.items():
+        name = str(subject).strip()
+        if not name:
+            return None, "学科名不能为空。"
+        entries = _lesson_entries(raw_lessons)
+        if entries is None:
+            return None, (
+                f"学科[{name}]的课程格式不正确：请使用 "
+                '{"weekday": "Mon", "time": "08:00-08:40"} 或它的数组。'
+            )
+        if not entries:
+            return None, f"学科[{name}]至少需要一节课的时间。"
+        items = []
+        for idx, (weekday_raw, time_raw, legacy) in enumerate(entries, 1):
+            norm = normalize_period(time_raw)
+            if norm is None:
+                return None, (
+                    f"学科[{name}]的第 {idx} 条课程时间格式不正确：{time_raw}"
+                    "（请使用 HH:MM-HH:MM，且下课时间晚于上课时间）"
+                )
+            if legacy:
+                weekdays = list(WEEKDAY_NAMES)
+            else:
+                wds = parse_weekdays(weekday_raw)
+                if wds is None:
+                    return None, (
+                        f"学科[{name}]的第 {idx} 条课程 weekday 不正确："
+                        f"{weekday_raw}（可用 Mon/Tue/Wed/Thu/Fri/Sat/Sun，"
+                        "或周一…周日；多天可用 Mon/Wed 或数组）"
+                    )
+                weekdays = [WEEKDAY_NAMES[wd] for wd in wds]
+            for wd_name in weekdays:
+                item = {"weekday": wd_name, "time": norm}
+                if item not in items:
+                    items.append(item)
+        normalized[name] = items
+    return normalized, None
+
+
+def load_subject_schedule_text() -> str:
+    """读取 subject_schedule.json 的原始文本；不存在或读取失败时返回空串。"""
+    if not os.path.exists(SUBJECT_SCHEDULE_PATH):
+        return ""
+    try:
+        # utf-8-sig：兼容记事本保存的带 BOM 的 UTF-8 文件
+        with open(SUBJECT_SCHEDULE_PATH, encoding="utf-8-sig") as f:
+            return f.read()
+    except Exception as e:
+        print(f"[防拖堂] 读取课程表失败：{e}")
+        return ""
+
+
+def load_subject_schedule() -> dict:
+    """读取 subject_schedule.json；不存在或格式错误时返回空课程表。"""
+    text = load_subject_schedule_text()
+    if not text.strip():
+        return {}
+    try:
+        data = json.loads(text)
+    except Exception as e:
+        print(f"[防拖堂] 解析课程表失败：{e}")
+        return {}
+    return normalize_subject_schedule(data)
+
+
+def save_subject_schedule(schedule: dict) -> bool:
+    try:
+        os.makedirs(os.path.dirname(SUBJECT_SCHEDULE_PATH), exist_ok=True)
+        with open(SUBJECT_SCHEDULE_PATH, "w", encoding="utf-8") as f:
+            json.dump(normalize_subject_schedule(schedule), f,
+                      ensure_ascii=False, indent=2)
+        return True
+    except Exception as e:
+        print(f"[防拖堂] 保存课程表失败：{e}")
+        return False
 
 
 # ---------- Windows 进程查询/结束 ----------
@@ -641,6 +898,7 @@ class DismissGuard(QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.cfg = load_dismiss_config()
+        self._subject_schedule = load_subject_schedule()
         self._handled = set()          # "YYYY-MM-DD HH:MM"
         self._last_date = None
         self._active_window = None     # 当前正在显示的防拖堂窗口
@@ -696,9 +954,68 @@ class DismissGuard(QObject):
             return [str(x).strip() for x in raw if str(x).strip()]
         return list(DEFAULT_PRESENTATION_PROCESSES)
 
+    def _enabled_subjects(self) -> list:
+        """返回在下课时启用防拖堂的学科列表。"""
+        raw = self.cfg.get("subject_dismiss_enabled")
+        if isinstance(raw, list):
+            return [str(x).strip() for x in raw if str(x).strip()]
+        return []
+
+    def _subject_dismiss_times(self, weekday: int) -> dict:
+        """返回指定星期几、且学科启用了防拖堂的 {下课时间(HH:MM): 学科}。
+
+        同一时间有多个学科下课时，取启用列表中靠前的那个（触发只按时间做一次）。
+        """
+        result = {}
+        schedule = self._subject_schedule or {}
+        for subject in self._enabled_subjects():
+            lessons = schedule.get(subject)
+            if not isinstance(lessons, list):
+                continue
+            for lesson in lessons:
+                if not isinstance(lesson, dict):
+                    continue
+                weekdays = parse_weekdays(lesson.get("weekday"))
+                if not weekdays or weekday not in weekdays:
+                    continue
+                parsed = parse_period(lesson.get("time"))
+                if parsed is None:
+                    continue
+                end = parsed[1]
+                end_str = f"{end.hour:02d}:{end.minute:02d}"
+                result.setdefault(end_str, subject)
+        return result
+
+    def _dismiss_entries_for_today(self, weekday: int) -> list:
+        """合并“按星期”与“按学科”的下课时间，返回 [(HH:MM, 学科或 None)]。
+
+        同一分钟只保留一个来源（按星期优先），避免重复弹窗。
+        """
+        entries = []
+        seen = set()
+
+        for t_str in self._times_for_weekday(weekday):
+            t = parse_time(t_str)
+            if t is None:
+                continue
+            canon = f"{t.hour:02d}:{t.minute:02d}"
+            if canon in seen:
+                continue
+            seen.add(canon)
+            entries.append((canon, None))
+
+        for end_str, subject in self._subject_dismiss_times(weekday).items():
+            if end_str in seen:
+                continue
+            seen.add(end_str)
+            entries.append((end_str, subject))
+
+        return entries
+
     # ---------- 生命周期 ----------
     def start(self):
         self.cfg = load_dismiss_config()
+        self._subject_schedule = load_subject_schedule()
         self._timer.setInterval(self._interval_ms())
         self._init_handled_on_start()
         self._timer.start()
@@ -711,6 +1028,7 @@ class DismissGuard(QObject):
 
     def reload_config(self):
         self.cfg = load_dismiss_config()
+        self._subject_schedule = load_subject_schedule()
         self._timer.setInterval(self._interval_ms())
         self._cancel_pending("配置已更新")   # 延迟任务按新配置重新计时
         # 保留当天已经触发过的时间点，避免改设置后同一节课重复弹窗
@@ -812,14 +1130,14 @@ class DismissGuard(QObject):
         self._pending_timer.start(max(0, int(seconds)) * 1000)
 
     def _init_handled_on_start(self):
-        """按“今天星期几”取当天时间列表；把已过去较久的标记为已处理。"""
+        """取当天全部下课时间（按星期 + 按学科）；把已过去较久的标记为已处理。"""
         now = datetime.now()
         today = now.date().isoformat()
         self._last_date = today
         self._handled = set()
         # 延迟弹窗时，“刚下课但还在等待延迟”的时间点也不应被当成已过期
         grace = STARTUP_GRACE_SECONDS + self._delay_seconds()
-        for t_str in self._times_for_weekday(now.weekday()):
+        for t_str, _subject in self._dismiss_entries_for_today(now.weekday()):
             t = parse_time(t_str)
             if t is None:
                 continue
@@ -839,13 +1157,13 @@ class DismissGuard(QObject):
             self._last_date = today
             self._handled = {k for k in self._handled if k.startswith(today)}
 
-        today_times = self._times_for_weekday(weekday)
-        if not today_times:
+        entries = self._dismiss_entries_for_today(weekday)
+        if not entries:
             return
 
         processes = self._presentation_processes()
 
-        for t_str in today_times:
+        for t_str, subject in entries:
             t = parse_time(t_str)
             if t is None:
                 continue
@@ -867,10 +1185,12 @@ class DismissGuard(QObject):
                 self._pending = {
                     "key": key,
                     "processes": list(processes),
+                    "subject": subject,
                 }
                 delay = self._delay_seconds()
                 if delay > 0:
-                    print(f"[防拖堂] {t_str} 已下课，"
+                    label = f"[{subject}] " if subject else ""
+                    print(f"[防拖堂] {label}{t_str} 已下课，"
                           f"{delay // 60} 分钟后显示防拖堂页面"
                           f"（Ctrl+Shift+C 可取消）")
                 self._pending_timer_start(delay)
@@ -886,10 +1206,12 @@ class DismissGuard(QObject):
             return
 
         procs = list(pending.get("processes") or self._presentation_processes())
+        subject = pending.get("subject")
 
         # 延迟期间演示进程可能已经退出：此时说明没有拖堂，不再弹窗
         if procs and not is_any_process_running(procs):
-            print("[防拖堂] 延迟结束时演示进程已退出，取消本次弹窗")
+            label = f"[{subject}] " if subject else ""
+            print(f"[防拖堂] 延迟结束时{label}演示进程已退出，取消本次弹窗")
             return
 
         self._pending_processes = procs

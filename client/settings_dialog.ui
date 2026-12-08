@@ -7,7 +7,7 @@
     <x>0</x>
     <y>0</y>
     <width>720</width>
-    <height>780</height>
+    <height>900</height>
    </rect>
   </property>
   <property name="minimumSize">
@@ -37,7 +37,7 @@
         <x>0</x>
         <y>0</y>
         <width>700</width>
-        <height>800</height>
+        <height>980</height>
        </rect>
       </property>
       <layout class="QVBoxLayout" name="contents_layout">
@@ -90,6 +90,113 @@
              <string>每行一个时间，例如：
 08:40
 09:30</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="subject_box">
+         <property name="title">
+          <string>按学科防拖堂（课程表 JSON）</string>
+         </property>
+         <layout class="QVBoxLayout" name="subject_layout">
+          <item>
+           <widget class="QLabel" name="subject_tip">
+            <property name="text">
+             <string>JSON 课程表记录各学科在周几的哪节课，格式为 {"学科": [{"weekday": "Mon", "time": "HH:MM-HH:MM"}, ...]}。
+weekday 可用 Mon/Tue/Wed/Thu/Fri/Sat/Sun，也可写周一…周日；多天可写 "Mon/Wed" 或用数组。
+保存位置：subject_schedule.json（与 dismiss_config.json 同目录）。</string>
+            </property>
+            <property name="wordWrap">
+             <bool>true</bool>
+            </property>
+            <property name="styleSheet">
+             <string notr="true">color: #666;</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPlainTextEdit" name="subject_json_edit">
+            <property name="minimumSize">
+             <size>
+              <width>0</width>
+              <height>130</height>
+             </size>
+            </property>
+            <property name="placeholderText">
+             <string>{
+  "语文": [
+    {"weekday": "Mon", "time": "08:00-08:40"},
+    {"weekday": "Wed", "time": "09:30-10:10"}
+  ],
+  "数学": [
+    {"weekday": "Tue", "time": "08:50-09:30"}
+  ]
+}</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <layout class="QHBoxLayout" name="subject_tools_layout">
+            <item>
+             <widget class="QPushButton" name="subject_refresh_btn">
+              <property name="text">
+               <string>从 JSON 刷新学科</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="subject_example_btn">
+              <property name="text">
+               <string>填入示例</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="subject_all_btn">
+              <property name="text">
+               <string>全选</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="subject_none_btn">
+              <property name="text">
+               <string>全不选</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <spacer name="subject_tools_spacer">
+              <property name="orientation">
+               <enum>Qt::Horizontal</enum>
+              </property>
+              <property name="sizeHint" stdset="0">
+               <size>
+                <width>20</width>
+                <height>20</height>
+               </size>
+              </property>
+             </spacer>
+            </item>
+           </layout>
+          </item>
+          <item>
+           <widget class="QLabel" name="subject_select_label">
+            <property name="text">
+             <string>下课时启用防拖堂的学科（可多选）：</string>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QListWidget" name="subject_list">
+            <property name="minimumSize">
+             <size>
+              <width>0</width>
+              <height>110</height>
+             </size>
             </property>
            </widget>
           </item>
@@ -209,6 +316,7 @@
          <property name="text">
           <string>每组每行一个下课时间（24 小时制 HH:MM）。
 程序只会按“今天星期几”匹配对应分组的课间；周日不归入任何分组，不会触发。
+按学科防拖堂则在勾选学科、且今天 weekday 匹配的课程结束时间触发。
 到达下课时间后，若下方任意进程仍在运行，将按上方所选行为执行。
 关闭“保持安静”页面或蓝屏后会强制结束这些进程；模拟进程异常时则在弹出对话框的同时结束进程。</string>
          </property>
