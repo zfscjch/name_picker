@@ -14,9 +14,11 @@ Name Picker 是一款用 Python 编写的轻量级桌面工具，专为课堂互
 - **插件系统** — 通过 `plugins.py` 支持功能扩展；内置插件管理界面（`plugin_window.ui` + `plugin_window.py`），可启用/禁用、重载、编辑插件并查看加载错误。
 - **公平抽取历史** — 自动记录每位同学的累计抽取次数，并通过 `history_counts` 传给插件，供 `secRandom.py` 模拟 SecRandom 的动态权重；可在插件管理中一键清空。
 - **图形化设置** — 提供直观的设置对话框（`settings_dialog.py`），方便管理名单和偏好。
-- **配置开箱即用** — `pet_config.json` / `dismiss_config.json` 缺失时自动生成默认配置，首次运行无需手动准备。桌宠的行走时间表与气泡提醒合并保存在同一个 `pet_config.json` 中。
+- **防拖堂** — 支持两种下课触发方式：按星期分组的下课时间，或按学科课程表（`subject_schedule.json`，格式 `{"学科": [{"weekday": "Mon", "time": "HH:MM-HH:MM"}, ...]}`，可在设置中多选要启用防拖堂的学科）。下课后可延迟 N 分钟再弹窗，等待期间按 Ctrl+Shift+C 取消；下课行为可选「保持安静」全屏页、模拟蓝屏或模拟进程异常。
+- **配置开箱即用** — `pet_config.json` / `dismiss_config.json` 缺失时自动生成默认配置，首次运行无需手动准备；课程表 `subject_schedule.json` 按需创建。桌宠的行走时间表与气泡提醒合并保存在同一个 `pet_config.json` 中。
 - **开机自启** — 支持配置开机自动运行（`autostart.py`），随开随用。
 - **自动更新** — 内置更新检查模块（`updater.py`），启动时自动检查，也可从菜单「帮助 → 检查更新…」手动检查。
+- **问题反馈** — 菜单「帮助 → 报告问题」可直接打开官网反馈页面。
 
 ---
 
@@ -57,12 +59,13 @@ python -m name_picker
 
 ## ⚙️ 配置文件
 
-首次启动（或配置文件被删除后重启）会自动生成下面两个配置，无需手动创建：
+首次启动（或配置文件被删除后重启）会自动生成 `pet_config.json` / `dismiss_config.json`；其它配置按需生成或使用默认值：
 
 | 文件 | 作用 | 缺失时 |
 |------|------|--------|
 | `client/pet_config.json` | 桌宠行走时间表 + 气泡提醒 | 自动生成默认配置；若存在旧版 `pet_walk.json` / `pet_reminders.json`，会先合并迁移 |
-| `client/dismiss_config.json` | 防拖堂开关、下课时间、演示进程、下课行为（保持安静页 / 模拟蓝屏 / 模拟进程异常）与延迟分钟数 | 自动生成默认配置 |
+| `client/dismiss_config.json` | 防拖堂开关、下课时间、演示进程、下课行为（保持安静页 / 模拟蓝屏 / 模拟进程异常）、延迟分钟数与启用防拖堂的学科 | 自动生成默认配置 |
+| `client/subject_schedule.json` | 按学科防拖堂用的课程表，格式 `{"学科": [{"weekday": "Mon", "time": "HH:MM-HH:MM"}, ...]}` | 视为空课程表；在设置对话框中填写后生成 |
 | `client/plugins_config.json` | 插件启用/禁用状态 | 不存在时默认全部启用；在插件管理界面修改后自动生成 |
 
 `pet_config.json` 结构示例：
@@ -83,8 +86,26 @@ python -m name_picker
 - `walk.walk_time_ranges`：桌宠只在这些时间段内散步，`start` / `end` 为 `HH:MM`，支持跨零点（如 `22:00` ~ `01:00`）；空列表表示不按时间表散步。
 - `walk.walk_speed`：每 50ms 移动的像素数（最小 1）。
 - `reminders`：区间式用 `start` + `end`，定点式用 `time`；`duration` 为气泡显示秒数。
-- 两个配置文件都属于本机配置（已加入 `.gitignore`），由程序自动维护，删掉后会重新生成。
+- 以上配置文件都属于本机配置（已加入 `.gitignore`），由程序自动维护，删掉后会重新生成（课程表除外，删掉后需重新填写）。
 - 打包后的程序把配置放在程序目录下（PyInstaller 6 的 `_internal` 子目录），升级时会保留用户配置。
+
+`subject_schedule.json`（按学科防拖堂用）结构示例：
+
+```json
+{
+  "语文": [
+    {"weekday": "Mon", "time": "08:00-08:40"},
+    {"weekday": "Wed", "time": "09:30-10:10"},
+    {"weekday": "Fri", "time": "14:00-14:40"}
+  ],
+  "数学": [
+    {"weekday": "Tue", "time": "08:50-09:30"},
+    {"weekday": "Thu", "time": "10:20-11:00"}
+  ]
+}
+```
+
+每条课程包含 `weekday`（周几，可用 `Mon`/`Tue`/`Wed`/`Thu`/`Fri`/`Sat`/`Sun`，也可写 `周一`…`周日`；同一天多节或同一时间多天可写 `"Mon/Wed"` 或用数组）和 `time`（`上课时间-下课时间`，24 小时制 `HH:MM`）。程序只在当天星期几匹配的课程结束时间触发；哪些学科要启用防拖堂在「设置 → 防拖堂设置… → 按学科防拖堂」中勾选。该文件属于本机配置（已加入 `.gitignore`），可直接编辑，也可以在设置对话框里编辑 JSON 后保存；旧版只写时间段字符串的课程表仍兼容，会按每天生效处理。
 
 ---
 
@@ -102,7 +123,7 @@ name_picker/
 │   │   ├── main_window.py       # 主窗口逻辑
 │   │   ├── pet_config.py        # 桌宠配置（pet_config.json 读写 / 旧文件迁移）
 │   │   ├── plugins.py           # 插件系统
-│   │   ├── settings_dialog.py   # 设置对话框
+│   │   ├── settings_dialog.py   # 设置对话框（含按学科防拖堂）
 │   │   ├── updater.py           # 更新检查
 │   │   ├── utils.py             # 通用工具函数
 │   │   └── widgets/             # 自定义界面组件（含 plugin_window.py 插件管理）
@@ -116,7 +137,8 @@ name_picker/
 │   ├── pet_walk_*.png           # 宠物行走动画帧（8 帧原画，兜底用）
 │   ├── pet_walk.svg             # 60fps 行走动画（utils/build_pet_walk_svg.py 生成）
 │   ├── plugin_window.ui         # Qt Designer 界面文件（插件管理）
-│   └── plugins_config.json      # 插件启停状态（首次修改后生成）
+│   ├── plugins_config.json      # 插件启停状态（首次修改后生成）
+│   └── subject_schedule.json    # 课程表：{"学科": [{"weekday": "Mon", "time": "HH:MM-HH:MM"}]}
 ├── utils/
 │   ├── build_pet_actions.py     # 从 pics/All.webp 生成 pet_actions.png
 │   └── build_pet_walk_svg.py    # 把 8 帧原画合成为 pet_walk.svg
