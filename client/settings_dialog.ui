@@ -46,6 +46,9 @@
          <property name="text">
           <string>开启防拖堂功能</string>
          </property>
+         <property name="toolTip">
+          <string>总开关：未勾选时，按星期和按学科的自动防拖堂都不会触发（手动快捷键仍可用）。</string>
+         </property>
         </widget>
        </item>
        <item>
@@ -107,7 +110,9 @@
             <property name="text">
              <string>JSON 课程表记录各学科在周几的哪节课，格式为 {"学科": [{"weekday": "Mon", "time": "HH:MM-HH:MM"}, ...]}。
 weekday 可用 Mon/Tue/Wed/Thu/Fri/Sat/Sun，也可写周一…周日；多天可写 "Mon/Wed" 或用数组。
-保存位置：subject_schedule.json（与 dismiss_config.json 同目录）。</string>
+保存位置：subject_schedule.json（与 dismiss_config.json 同目录）。
+需同时勾选上方“开启防拖堂功能”，按学科防拖堂才会自动触发。
+勾选任意学科后，将只按课程表触发，上方两组按星期的时间不再生效。</string>
             </property>
             <property name="wordWrap">
              <bool>true</bool>
@@ -230,25 +235,38 @@ weekday 可用 Mon/Tue/Wed/Thu/Fri/Sat/Sun，也可写周一…周日；多天�
           <item>
            <widget class="QRadioButton" name="window_radio">
             <property name="text">
-             <string>开启默认窗口：全屏显示“保持安静”页面（关闭后结束演示进程）</string>
+             <string>开启默认窗口：全屏显示“保持安静”页面</string>
             </property>
            </widget>
           </item>
           <item>
            <widget class="QRadioButton" name="bsod_radio">
             <property name="text">
-             <string>模拟 Windows 蓝屏（关闭后结束演示进程）</string>
+             <string>模拟 Windows 蓝屏</string>
             </property>
            </widget>
           </item>
           <item>
            <widget class="QRadioButton" name="wer_radio">
             <property name="text">
-             <string>模拟进程异常：弹出“正在向 microsoft 报告问题”并结束进程</string>
+             <string>模拟进程异常：弹出“正在向 microsoft 报告问题”</string>
             </property>
            </widget>
           </item>
          </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QCheckBox" name="kill_process_cb">
+         <property name="text">
+          <string>防拖堂后结束演示进程（按上方进程列表）</string>
+         </property>
+         <property name="toolTip">
+          <string>勾选后：关闭“保持安静”页面或蓝屏时结束演示进程；模拟进程异常（WER）在弹出时结束。取消勾选则只弹防拖堂界面，不结束任何进程。</string>
+         </property>
+         <property name="checked">
+          <bool>true</bool>
+         </property>
         </widget>
        </item>
        <item>
@@ -316,9 +334,10 @@ weekday 可用 Mon/Tue/Wed/Thu/Fri/Sat/Sun，也可写周一…周日；多天�
          <property name="text">
           <string>每组每行一个下课时间（24 小时制 HH:MM）。
 程序只会按“今天星期几”匹配对应分组的课间；周日不归入任何分组，不会触发。
+勾选了按学科防拖堂的学科后，只按课程表触发，不再使用这里的按星期时间。
 按学科防拖堂则在勾选学科、且今天 weekday 匹配的课程结束时间触发。
 到达下课时间后，若下方任意进程仍在运行，将按上方所选行为执行。
-关闭“保持安静”页面或蓝屏后会强制结束这些进程；模拟进程异常时则在弹出对话框的同时结束进程。</string>
+勾选“防拖堂后结束演示进程”时：关闭“保持安静”页面或蓝屏后结束这些进程，模拟进程异常则在弹出对话框时结束；取消勾选则只弹窗、不结束任何进程。</string>
          </property>
          <property name="wordWrap">
           <bool>true</bool>

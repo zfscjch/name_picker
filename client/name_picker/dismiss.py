@@ -9,16 +9,17 @@
   {"学科": [{"weekday": "Mon", "time": "HH:MM-HH:MM"}, ...]}
   记录各学科在周几、每节课的上课/下课时间；dismiss_config.json 的
   subject_dismiss_enabled 列出在下课时启用防拖堂的学科（可多选）。
-  当天星期几匹配的课程结束后，与按星期的下课时间一样走后续流程。
+  勾选了学科后只按课程表触发，按星期分组的时间不再生效。
 - 一天内多个时间点，每个时间点独立触发一次（同一分钟的多个来源只触发
   一次）；跨天自动重置。
 - 下课后可延迟 N 分钟再弹出防拖堂页面；延迟期间（窗口尚未激活）按
   Ctrl+Shift+C 可取消本次弹窗。
 - 下课后的默认行为三选一（settings_dialog / dismiss_config.json 的 behavior）：
-    window —— 弹出全屏“保持安静”页面（关闭后结束演示进程）；
-    bsod   —— 模拟 Windows 蓝屏（关闭后结束演示进程）；
-    wer    —— 模拟进程异常，弹出“Windows 正在向 microsoft 报告问题”
-              对话框，并在弹出时结束目标演示进程。
+    window —— 弹出全屏“保持安静”页面；
+    bsod   —— 模拟 Windows 蓝屏；
+    wer    —— 模拟进程异常，弹出“Windows 正在向 microsoft 报告问题”。
+  kill_presentation_processes 控制是否结束演示进程（默认开启）：
+    window / bsod 在关闭界面后结束；wer 在弹出时结束。
 """
 import os
 import json
@@ -37,7 +38,7 @@ from .config import ui_path
 from .widgets.pet_actions import ActionFish
 
 DISMISS_CONFIG_PATH = ui_path("dismiss_config.json")
-# 课程表：{"学科": ["HH:MM-HH:MM", ...]}，与 dismiss_config.json 分开存放
+# 课程表：{"学科": [{"weekday": "Mon", "time": "HH:MM-HH:MM"}, ...]}
 SUBJECT_SCHEDULE_PATH = ui_path("subject_schedule.json")
 
 DEFAULT_PRESENTATION_PROCESSES = ["wpp.exe", "POWERPNT.EXE"]
@@ -52,6 +53,9 @@ DEFAULT_BEHAVIOR = BEHAVIOR_WINDOW
 # 下课后延迟多少分钟再显示防拖堂页面（0 = 立即）
 DEFAULT_DELAY_MINUTES = 0
 MAX_DELAY_MINUTES = 120
+
+# 防拖堂界面关闭后是否结束演示进程（WER 在弹出时结束）
+DEFAULT_KILL_PRESENTATION_PROCESSES = True
 
 # 取消快捷键（延迟等待期间取消防拖堂弹窗），固定为 Ctrl+Shift+C
 CANCEL_HOTKEY = DEFAULT_CANCEL_HOTKEY
@@ -83,6 +87,7 @@ DEFAULT_DISMISS_CONFIG = {
     "behavior": DEFAULT_BEHAVIOR,    # 下课后的默认行为：window / bsod / wer
     "delay_minutes": DEFAULT_DELAY_MINUTES,  # 下课后延迟多少分钟再显示
     "subject_dismiss_enabled": [],   # 下课时启用防拖堂的学科（需出现在课程表中）
+    "kill_presentation_processes": DEFAULT_KILL_PRESENTATION_PROCESSES,
 }
 
 STARTUP_GRACE_SECONDS = 300
@@ -121,6 +126,21 @@ def _deep_copy_groups(groups: dict) -> dict:
     return result
 
 
+def _as_bool(value, default: bool = False) -> bool:
+    """把 JSON 里的 true/false（也兼容 "true"/"false"/1/0 等）转成 bool。"""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        raw = value.strip().lower()
+        if raw in ("1", "true", "yes", "on"):
+            return True
+        if raw in ("0", "false", "no", "off", ""):
+            return False
+    return default
+
+
 # ---------- 配置读写 ----------
 def default_dismiss_config() -> dict:
     """返回一份全新的默认防拖堂配置。"""
@@ -135,6 +155,7 @@ def default_dismiss_config() -> dict:
         "behavior": DEFAULT_BEHAVIOR,
         "delay_minutes": DEFAULT_DELAY_MINUTES,
         "subject_dismiss_enabled": [],
+        "kill_presentation_processes": DEFAULT_KILL_PRESENTATION_PROCESSES,
     }
 
 
@@ -216,13 +237,18 @@ def load_dismiss_config() -> dict:
             cfg["presentation_processes"] = parts
 
     if "enabled" in data:
-        cfg["enabled"] = bool(data["enabled"])
+        cfg["enabled"] = _as_bool(data["enabled"], True)
     if "check_interval_seconds" in data:
         cfg["check_interval_seconds"] = data["check_interval_seconds"]
     if "silence_title" in data:
         cfg["silence_title"] = str(data["silence_title"])
     if "silence_hint" in data:
         cfg["silence_hint"] = str(data["silence_hint"])
+    if "kill_presentation_processes" in data:
+        cfg["kill_presentation_processes"] = _as_bool(
+            data["kill_presentation_processes"],
+            DEFAULT_KILL_PRESENTATION_PROCESSES,
+        )
 
     # ---- 下课后的默认行为 window / bsod / wer ----
     if "behavior" in data:
@@ -954,12 +980,28 @@ class DismissGuard(QObject):
             return [str(x).strip() for x in raw if str(x).strip()]
         return list(DEFAULT_PRESENTATION_PROCESSES)
 
+    def _kill_on_dismiss(self) -> bool:
+        """防拖堂界面关闭后是否结束演示进程（WER 在弹出时结束）。"""
+        return _as_bool(
+            self.cfg.get("kill_presentation_processes"),
+            DEFAULT_KILL_PRESENTATION_PROCESSES,
+        )
+
     def _enabled_subjects(self) -> list:
         """返回在下课时启用防拖堂的学科列表。"""
         raw = self.cfg.get("subject_dismiss_enabled")
         if isinstance(raw, list):
             return [str(x).strip() for x in raw if str(x).strip()]
         return []
+
+    def _subject_mode_enabled(self) -> bool:
+        """是否启用了“按学科防拖堂”（至少勾选了一个学科）。
+
+        只要勾选过学科，就只按课程表触发，不再使用按星期分组的下课时间；
+        即使课程表缺失或读不到，也不会退回按星期模式，避免在非选中学科的
+        下课时间误弹窗。
+        """
+        return bool(self._enabled_subjects())
 
     def _subject_dismiss_times(self, weekday: int) -> dict:
         """返回指定星期几、且学科启用了防拖堂的 {下课时间(HH:MM): 学科}。
@@ -987,12 +1029,21 @@ class DismissGuard(QObject):
         return result
 
     def _dismiss_entries_for_today(self, weekday: int) -> list:
-        """合并“按星期”与“按学科”的下课时间，返回 [(HH:MM, 学科或 None)]。
+        """返回当天的下课时间 [(HH:MM, 学科或 None)]。
 
-        同一分钟只保留一个来源（按星期优先），避免重复弹窗。
+        勾选了按学科防拖堂后，只使用课程表中选中学科的时间（按星期的时间
+        整组忽略）；否则只使用按星期分组的时间。
         """
         entries = []
         seen = set()
+
+        if self._subject_mode_enabled():
+            for end_str, subject in self._subject_dismiss_times(weekday).items():
+                if end_str in seen:
+                    continue
+                seen.add(end_str)
+                entries.append((end_str, subject))
+            return entries
 
         for t_str in self._times_for_weekday(weekday):
             t = parse_time(t_str)
@@ -1003,12 +1054,6 @@ class DismissGuard(QObject):
                 continue
             seen.add(canon)
             entries.append((canon, None))
-
-        for end_str, subject in self._subject_dismiss_times(weekday).items():
-            if end_str in seen:
-                continue
-            seen.add(end_str)
-            entries.append((end_str, subject))
 
         return entries
 
@@ -1269,10 +1314,13 @@ class DismissGuard(QObject):
         procs = self._pending_processes or self._presentation_processes()
         process_name = procs[0] if procs else "演示程序"
 
-        # 需求：模拟进程异常时立即结束目标进程，再显示“正在向 microsoft 报告问题”
-        killed = kill_processes(procs)
+        # 模拟进程异常：按设置结束目标进程，再显示“正在向 microsoft 报告问题”
+        if self._kill_on_dismiss():
+            killed = kill_processes(procs)
+            print(f"[防拖堂] 模拟进程异常：已结束 {procs}（成功={killed}）")
+        else:
+            print("[防拖堂] 已关闭“结束演示进程”，WER 弹出时跳过结束进程")
         self._pending_processes = []
-        print(f"[防拖堂] 模拟进程异常：已结束 {procs}（成功={killed}）")
 
         self._active_window = WerWindow(
             process_name=process_name, on_close=self._on_behavior_closed,
@@ -1303,4 +1351,7 @@ class DismissGuard(QObject):
 
         procs = self._pending_processes or self._presentation_processes()
         self._pending_processes = []
-        kill_processes(procs)
+        if self._kill_on_dismiss():
+            kill_processes(procs)
+        else:
+            print("[防拖堂] 已关闭“结束演示进程”，关闭界面后跳过结束进程")

@@ -13,6 +13,7 @@ from .config import ui_path
 from .dismiss import (
     load_dismiss_config, save_dismiss_config, parse_time,
     DEFAULT_PRESENTATION_PROCESSES, DEFAULT_DELAY_MINUTES,
+    DEFAULT_KILL_PRESENTATION_PROCESSES,
     BEHAVIOR_WINDOW, BEHAVIOR_BSOD, BEHAVIOR_WER,
     SUBJECT_SCHEDULE_PATH, load_subject_schedule_text, save_subject_schedule,
     normalize_subject_schedule, validate_subject_schedule,
@@ -89,6 +90,14 @@ class SettingsDialog(QDialog, SettingsUIForm):
             radio.setChecked(True)
         elif getattr(self, "window_radio", None) is not None:
             self.window_radio.setChecked(True)
+
+        # 防拖堂界面关闭后是否结束演示进程
+        kill_cb = getattr(self, "kill_process_cb", None)
+        if kill_cb is not None:
+            kill_cb.setChecked(bool(cfg.get(
+                "kill_presentation_processes",
+                DEFAULT_KILL_PRESENTATION_PROCESSES,
+            )))
 
         # 下课后延迟分钟数
         try:
@@ -265,6 +274,13 @@ class SettingsDialog(QDialog, SettingsUIForm):
             cfg["behavior"] = BEHAVIOR_WER
         else:
             cfg["behavior"] = BEHAVIOR_WINDOW
+
+        # 防拖堂界面关闭后是否结束演示进程
+        kill_cb = getattr(self, "kill_process_cb", None)
+        cfg["kill_presentation_processes"] = (
+            bool(kill_cb.isChecked()) if kill_cb is not None
+            else DEFAULT_KILL_PRESENTATION_PROCESSES
+        )
 
         # 延迟分钟数
         spin = getattr(self, "delay_spin", None)
