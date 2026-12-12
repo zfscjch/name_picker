@@ -18,6 +18,7 @@ Name Picker 是一款用 Python 编写的轻量级桌面工具，专为课堂互
 - **配置开箱即用** — `pet_config.json` / `dismiss_config.json` 缺失时自动生成默认配置，首次运行无需手动准备；课程表 `subject_schedule.json` 按需创建。桌宠的行走时间表与气泡提醒合并保存在同一个 `pet_config.json` 中。
 - **开机自启** — 支持配置开机自动运行（`autostart.py`），随开随用。
 - **自动更新** — 内置更新检查模块（`updater.py`），启动时自动检查，也可从菜单「帮助 → 检查更新…」手动检查。
+- **运行日志** — 启动环境、抽取、更新、防拖堂、插件和未捕获异常都会写入轮转日志（`logs/name_picker.log`）；菜单「帮助 → 打开日志文件夹」可直接定位，日志级别可用环境变量调整。
 - **问题反馈** — 菜单「帮助 → 报告问题」可直接打开官网反馈页面。
 
 ---
@@ -111,6 +112,33 @@ python -m name_picker
 
 ---
 
+## 🧾 日志
+
+客户端和官网服务端都会把运行信息写入轮转日志，方便排查问题：
+
+| 位置 | 文件 | 轮转策略 | 记录内容 |
+|------|------|----------|----------|
+| 客户端程序目录（源码运行为 `client/`） | `logs/name_picker.log` | 2 MB × 5 份 | 启动环境、抽取结果概况、更新、防拖堂、插件、未捕获异常等 |
+| 客户端程序目录 | `logs/crash.log` | 追加 | 段错误等硬崩溃时的 Python 调用栈（faulthandler） |
+| 服务端目录 | `logs/server.log` | 5 MB × 10 份 | 启动信息、建议提交、封禁、HTTP 异常等 |
+
+- 客户端菜单「帮助 → 打开日志文件夹」可直接打开日志目录；「帮助 → 版本信息」中也会显示当前日志文件路径。
+- 程序目录不可写（例如装在 `Program Files`）时，客户端会自动改用 `%LOCALAPPDATA%\NamePickerPet\logs`。
+- 客户端会捕获 `sys.excepthook` / 线程未捕获异常 / Qt 的 warning 及以上消息，打包后没有控制台也能留下现场。
+- 可用环境变量调整（重启后生效）：
+
+  | 变量 | 作用 |
+  |------|------|
+  | `NAME_PICKER_LOG_LEVEL` | 客户端日志级别：`DEBUG` / `INFO` / `WARNING` / `ERROR`，默认 `INFO` |
+  | `NAME_PICKER_LOG_DIR` | 客户端日志目录（覆盖默认位置） |
+  | `SERVER_LOG_LEVEL` | 服务端日志级别，默认 `INFO` |
+  | `SERVER_LOG_DIR` | 服务端日志目录 |
+  | `SERVER_ACCESS_LOG` | 设为 `1` 时把逐条 HTTP 访问日志也写入 `server.log`（默认关闭） |
+
+打包后的客户端日志位于 `dist/name_picker/logs/`（与 exe 同级）；日志属于本机文件，已加入 `.gitignore`，反馈问题时可连同 `name_picker.log` 一起提供。
+
+---
+
 ## 📁 项目结构
 
 ```
@@ -122,6 +150,7 @@ name_picker/
 │   │   ├── autostart.py         # 开机自启逻辑
 │   │   ├── config.py            # 配置管理
 │   │   ├── dismiss.py           # 窗口关闭/隐藏处理
+│   │   ├── log.py               # 统一日志（轮转文件 + 未捕获异常钩子）
 │   │   ├── main_window.py       # 主窗口逻辑
 │   │   ├── pet_config.py        # 桌宠配置（pet_config.json 读写 / 旧文件迁移）
 │   │   ├── plugins.py           # 插件系统

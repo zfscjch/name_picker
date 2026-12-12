@@ -12,13 +12,16 @@
 
 管理界面可勾选启用/禁用插件，状态保存在 BASE_DIR/plugins_config.json。
 """
+import json
+import logging
 import os
 import sys
-import json
 import importlib.util
 from typing import List
 
 from .config import BASE_DIR
+
+logger = logging.getLogger(__name__)
 
 PLUGIN_DIR = os.path.join(BASE_DIR, "plugins")
 PLUGIN_CONFIG_PATH = os.path.join(BASE_DIR, "plugins_config.json")
@@ -89,7 +92,7 @@ class PluginManager:
         except FileNotFoundError:
             pass
         except Exception as e:
-            print(f"读取插件配置失败：{type(e).__name__}: {e}")
+            logger.warning("读取插件配置失败：%s", e, exc_info=True)
 
     def save_config(self) -> bool:
         try:
@@ -100,7 +103,7 @@ class PluginManager:
                 json.dump({"disabled": sorted(self.disabled)}, f, ensure_ascii=False, indent=2)
             return True
         except Exception as e:
-            print(f"保存插件配置失败：{type(e).__name__}: {e}")
+            logger.error("保存插件配置失败：%s", e, exc_info=True)
             return False
 
     def set_enabled(self, filename: str, enabled: bool) -> bool:
@@ -119,6 +122,8 @@ class PluginManager:
         else:
             self.disabled.add(filename)
         self.save_config()
+        if found:
+            logger.info("插件 %s 已%s", filename, "启用" if enabled else "禁用")
         return found
 
     def is_enabled(self, filename: str) -> bool:
@@ -187,6 +192,7 @@ class PluginManager:
             return PluginEntry(name, priority, path, filename, pick, should_use, desc)
         except Exception as e:
             self.errors.append(f"{filename}: {type(e).__name__}: {e}")
+            logger.warning("插件 %s 加载失败：%s", filename, e, exc_info=True)
             sys.modules.pop(modname, None)
             return None
 
@@ -202,11 +208,13 @@ class PluginManager:
                 try:
                     if not entry.should_use(dict(context)):
                         continue
-                except Exception:
+                except Exception as e:
+                    logger.warning("插件 %s 的 should_use 异常：%s", entry.name, e)
                     continue
             try:
                 raw = entry.pick([dict(c) for c in candidates], k, dict(context))
-            except Exception:
+            except Exception as e:
+                logger.warning("插件 %s 的 pick 异常：%s", entry.name, e)
                 continue
             if raw is None:
                 continue

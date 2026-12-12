@@ -16,6 +16,8 @@ client/dist/
 client/name_picker.spec
 client/name_picker/__pycache__/
 client/name_picker/widgets/__pycache__/
+client/__pycache__/
+client/logs/
 _outdated/
 client/pet_walk.webp
 server/

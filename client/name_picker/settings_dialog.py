@@ -3,6 +3,7 @@
 要检测/结束的演示进程、下课后的默认行为（保持安静页 / 模拟蓝屏 / 模拟进程异常）
 与延迟分钟数。"""
 import json
+import logging
 import os
 
 from PyQt5 import uic
@@ -20,6 +21,8 @@ from .dismiss import (
 )
 
 SettingsUIForm, _ = uic.loadUiType(ui_path("settings_dialog.ui"))
+
+logger = logging.getLogger(__name__)
 
 # “填入示例”按钮使用的课程表示例
 EXAMPLE_SUBJECT_SCHEDULE = {
@@ -289,6 +292,7 @@ class SettingsDialog(QDialog, SettingsUIForm):
         # 按学科防拖堂：课程表写入 subject_schedule.json，勾选学科写入 dismiss_config
         if schedule or os.path.exists(SUBJECT_SCHEDULE_PATH):
             if not save_subject_schedule(schedule):
+                logger.error("保存课程表失败（subject_schedule.json）")
                 QMessageBox.warning(
                     self, "提示", "保存课程表失败（subject_schedule.json）。"
                 )
@@ -298,6 +302,12 @@ class SettingsDialog(QDialog, SettingsUIForm):
         cfg.pop("dismiss_time", None)
 
         if not save_dismiss_config(cfg):
+            logger.error("保存防拖堂设置失败（dismiss_config.json）")
             QMessageBox.warning(self, "提示", "保存设置失败。")
             return
+        logger.info(
+            "保存防拖堂设置：enabled=%s behavior=%s delay=%s 分钟 学科=%s",
+            cfg.get("enabled"), cfg.get("behavior"), cfg.get("delay_minutes"),
+            checked_subjects,
+        )
         self.accept()

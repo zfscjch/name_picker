@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """主界面（抽取）。"""
+import logging
 import os
 import random
 import re
@@ -16,6 +17,7 @@ from .config import (
     DEFAULT_GROUP, DEFAULT_WEIGHT, CURRENT_VERSION, BASE_DIR, ui_path,
     ensure_default_configs, app_icon, REPORT_ISSUE_URL,
 )
+from .log import log_file_path, resolve_log_dir
 from .utils import weighted_sample
 from .plugins import PluginManager
 from .updater import UpdateChecker, UpdateDownloader, launch_updater
@@ -24,6 +26,8 @@ from .widgets.admin_window import AdminWindow
 from .dismiss import DismissGuard
 
 MainUIForm, _ = uic.loadUiType(ui_path("main_window.ui"))
+
+logger = logging.getLogger(__name__)
 
 
 class NamePickerUI(QMainWindow, MainUIForm):
@@ -67,6 +71,11 @@ class NamePickerUI(QMainWindow, MainUIForm):
         self._shutting_down = False
 
         self.plugin_manager = PluginManager()
+        logger.info("插件加载完成：%d 个可用，%d 个失败",
+                    len(self.plugin_manager.plugins),
+                    len(self.plugin_manager.errors))
+        for error in self.plugin_manager.errors:
+            logger.warning("插件加载失败：%s", error)
         self._last_plugin = None
         self._base_title = self.windowTitle()
 
@@ -148,6 +157,22 @@ class NamePickerUI(QMainWindow, MainUIForm):
         if about is not None:
             about.triggered.connect(self.show_about_dialog)
 
+        # 帮助 → 打开日志文件夹：打包后没有控制台，方便用户把日志发回来
+        open_log = getattr(self, "actionOpenLogFolder", None)
+        if open_log is None and help_menu is not None:
+            open_log = help_menu.addAction("打开日志文件夹")
+        if open_log is not None:
+            open_log.triggered.connect(self._open_log_folder)
+
+    def _open_log_folder(self):
+        """打开日志所在文件夹（“帮助 → 打开日志文件夹”）。"""
+        path = resolve_log_dir()
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(path)):
+            QMessageBox.information(
+                self, "日志",
+                f"无法自动打开文件夹，请手动访问：\n{path}",
+            )
+
     def _open_report_issue(self):
         """打开官网反馈页面（“帮助 → 报告问题”）。"""
         if not QDesktopServices.openUrl(QUrl(REPORT_ISSUE_URL)):
@@ -165,6 +190,7 @@ class NamePickerUI(QMainWindow, MainUIForm):
         self._manual_check = True
         self._update_found = False
         self._check_error = False
+        logger.info("手动检查更新")
         try:
             self.status_label.setText("正在检查更新…")
         except Exception:
@@ -181,6 +207,7 @@ class NamePickerUI(QMainWindow, MainUIForm):
     def _on_check_update_error(self, err):
         if not self._manual_check:
             return
+        logger.warning("检查更新失败：%s", err)
         self._check_error = True
         try:
             self._refresh_status()
@@ -213,6 +240,7 @@ class NamePickerUI(QMainWindow, MainUIForm):
             f"Python：{sys.version.split()[0]}",
             f"Qt：{QT_VERSION_STR} / PyQt：{PYQT_VERSION_STR}",
             f"运行方式：{'打包版（frozen）' if frozen else '源码运行'}",
+            f"日志文件：{log_file_path()}",
         ]
         QMessageBox.information(self, "版本信息", "\n".join(lines))
 
@@ -220,18 +248,19 @@ class NamePickerUI(QMainWindow, MainUIForm):
         from .settings_dialog import SettingsDialog
         dlg = SettingsDialog(self)
         if dlg.exec_() == QDialog.Accepted:
+            logger.info("防拖堂设置已更新")
             try:
                 self.dismiss_guard.reload_config()
             except Exception:
-                pass
+                logger.exception("重新载入防拖堂配置失败")
 
     # ---------- 桌宠 ----------
     def _init_pet(self):
         try:
             self._pet = FishPet(self)
             self._pet.hide()
-        except Exception as e:
-            print(f"初始化桌宠失败：{type(e).__name__}: {e}")
+        except Exception:
+            logger.exception("初始化桌宠失败")
             self._pet = None
 
         try:
@@ -261,6 +290,7 @@ class NamePickerUI(QMainWindow, MainUIForm):
 
     def shutdown_app(self):
         self._shutting_down = True
+        logger.info("应用退出")
         try:
             if getattr(self, "dismiss_guard", None) is not None:
                 self.dismiss_guard.stop()
@@ -306,6 +336,7 @@ class NamePickerUI(QMainWindow, MainUIForm):
 
     def _on_update_available(self, version, url, changelog):
         self._update_found = True
+        logger.info("发现新版本：v%s", version)
         msg = f"发现新版本: v{version}\n\n更新说明:\n{changelog}\n\n是否立即下载并安装更新？"
         reply = QMessageBox.question(
             self, "发现更新", msg,
@@ -363,6 +394,7 @@ class NamePickerUI(QMainWindow, MainUIForm):
             self._progress_dialog.close()
             self._progress_dialog = None
 
+        logger.info("更新已下载完成：%s", new_dir)
         reply = QMessageBox.question(
             self, "更新就绪",
             "更新已下载并解压完成。\n点击“是”将立即关闭程序并完成更新（随后自动重启）。",
@@ -385,6 +417,7 @@ class NamePickerUI(QMainWindow, MainUIForm):
         if self._update_cancelled:
             self._update_cancelled = False
             return
+        logger.error("下载或解压更新失败：%s", err)
         QMessageBox.critical(self, "更新失败", f"下载或解压更新失败：\n{err}")
 
     # ---------- 名单 / 分组 ----------
@@ -423,6 +456,7 @@ class NamePickerUI(QMainWindow, MainUIForm):
                 json.dump(data, f, ensure_ascii=False, indent=2)
             return True
         except Exception:
+            logger.exception("保存名单数据失败")
             return False
 
     def load_data(self):
@@ -456,8 +490,10 @@ class NamePickerUI(QMainWindow, MainUIForm):
                         continue
                     if value > 0:
                         self.history_counts[name] = value
-        except Exception as e:
-            print(f"加载失败：{e}")
+        except Exception:
+            logger.exception("加载名单数据失败")
+
+        logger.debug("已加载 %d 条名单记录", len(self.records))
 
     def record_draw(self, names):
         """记录一次抽取，供 SecRandom 等基于历史次数的插件计算权重。"""
@@ -475,6 +511,7 @@ class NamePickerUI(QMainWindow, MainUIForm):
         """清空所有姓名的累计抽取次数（不影响名单与权重）。"""
         self.history_counts.clear()
         self.save_data()
+        logger.info("已清空抽取历史")
 
     def _refresh_all(self):
         self._refresh_groups()
@@ -531,6 +568,8 @@ class NamePickerUI(QMainWindow, MainUIForm):
             names = weighted_sample(pool, k)
             plugin_name = None
         self.record_draw(names)
+        logger.debug("快捷抽取：k=%d 结果=%d 插件=%s",
+                     k, len(names or []), plugin_name or "无")
         return names, plugin_name
 
     def draw(self):
@@ -586,6 +625,11 @@ class NamePickerUI(QMainWindow, MainUIForm):
 
         self.record_draw(result)
         self._last_plugin = used_plugin
+        logger.info(
+            "抽取完成：mode=%s groups=%s 候选=%d 结果=%d 插件=%s",
+            mode, scope_groups, len(available), len(result),
+            used_plugin or "无",
+        )
         self._start_animation([n for n, _ in available], result)
 
     def _pick_with_plugins(self, plugin_candidates, k, mode, scope_groups):
