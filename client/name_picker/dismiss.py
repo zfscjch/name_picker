@@ -17,20 +17,24 @@
 - 下课后的默认行为三选一（settings_dialog / dismiss_config.json 的 behavior）：
     window —— 弹出全屏“保持安静”页面；
     bsod   —— 模拟 Windows 蓝屏；
-    wer    —— 模拟进程异常，弹出“Windows 正在向 microsoft 报告问题”。
+    wer    —— 模拟进程异常，弹出“Windows 正在向 Microsoft 报告问题”。
   kill_presentation_processes 控制是否结束演示进程（默认开启）：
     window / bsod 在关闭界面后结束；wer 在弹出时结束。
 """
-import os
 import json
+import logging
+import os
+import random
 import subprocess
 from datetime import datetime, time as dtime
 
-from PyQt5.QtCore import QObject, QTimer, Qt
-from PyQt5.QtGui import QKeySequence
+from PyQt5.QtCore import (
+    QEasingCurve, QObject, QPropertyAnimation, QRectF, QTimer, Qt,
+)
+from PyQt5.QtGui import QColor, QFont, QKeySequence, QPainter
 from PyQt5.QtWidgets import (
-    QApplication, QHBoxLayout, QLabel, QProgressBar, QPushButton,
-    QShortcut, QVBoxLayout, QWidget,
+    QApplication, QGraphicsOpacityEffect, QHBoxLayout, QLabel,
+    QProgressBar, QPushButton, QShortcut, QVBoxLayout, QWidget,
 )
 
 from .hotkey import HotkeyListener, DEFAULT_HOTKEY, DEFAULT_CANCEL_HOTKEY
@@ -43,10 +47,12 @@ SUBJECT_SCHEDULE_PATH = ui_path("subject_schedule.json")
 
 DEFAULT_PRESENTATION_PROCESSES = ["wpp.exe", "POWERPNT.EXE"]
 
+logger = logging.getLogger(__name__)
+
 # 下课后的默认行为
 BEHAVIOR_WINDOW = "window"      # 全屏“保持安静”页面
 BEHAVIOR_BSOD = "bsod"          # 模拟 Windows 蓝屏
-BEHAVIOR_WER = "wer"            # 模拟进程异常 + “正在向 microsoft 报告问题”
+BEHAVIOR_WER = "wer"            # 模拟进程异常 + “正在向 Microsoft 报告问题”
 VALID_BEHAVIORS = (BEHAVIOR_WINDOW, BEHAVIOR_BSOD, BEHAVIOR_WER)
 DEFAULT_BEHAVIOR = BEHAVIOR_WINDOW
 
@@ -513,7 +519,7 @@ def load_subject_schedule_text() -> str:
         with open(SUBJECT_SCHEDULE_PATH, encoding="utf-8-sig") as f:
             return f.read()
     except Exception as e:
-        print(f"[防拖堂] 读取课程表失败：{e}")
+        logger.error("读取课程表失败：%s", e)
         return ""
 
 
@@ -525,7 +531,7 @@ def load_subject_schedule() -> dict:
     try:
         data = json.loads(text)
     except Exception as e:
-        print(f"[防拖堂] 解析课程表失败：{e}")
+        logger.error("解析课程表失败：%s", e)
         return {}
     return normalize_subject_schedule(data)
 
@@ -538,7 +544,7 @@ def save_subject_schedule(schedule: dict) -> bool:
                       ensure_ascii=False, indent=2)
         return True
     except Exception as e:
-        print(f"[防拖堂] 保存课程表失败：{e}")
+        logger.error("保存课程表失败：%s", e)
         return False
 
 
@@ -684,91 +690,255 @@ class SilenceWindow(QWidget):
 
 
 # ---------- 模拟 Windows 蓝屏 ----------
-class BsodWindow(QWidget):
-    """模拟 Windows 蓝屏（BSOD）全屏界面。
+def _screen_size() -> tuple:
+    """返回主屏尺寸（像素）；获取失败时按 1920×1080 处理。"""
+    try:
+        geo = QApplication.primaryScreen().geometry()
+        if geo.width() > 0 and geo.height() > 0:
+            return geo.width(), geo.height()
+    except Exception:
+        pass
+    return 1920, 1080
 
-    - 全屏、无边框、置顶，视觉上模仿 Win11 蓝屏；
-    - “xx% 完成”自动走到 100%，随后自动关闭（另有总时长兜底）；
+
+def _clamp(low: float, value: float, high: float) -> int:
+    """对应 CSS 的 clamp(low, value, high)，返回整数像素。"""
+    return int(max(low, min(high, value)))
+
+
+class _FakeQRCode(QWidget):
+    """仿 bsod.html 里用 canvas 画的“看起来像”二维码的白色方块。
+
+    25×25 随机模块 + 四周 2 格静区 + 三个角的定位方块；每次创建都重新随机，
+    和网页版一样只是个装饰。
+    """
+
+    MODULES = 25
+    QUIET = 2
+
+    def __init__(self, size: int = 100, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(size, size)
+        self._grid = self._build_grid()
+
+    @classmethod
+    def _build_grid(cls):
+        n = cls.MODULES
+        grid = [[random.random() < 0.46 for _ in range(n)] for _ in range(n)]
+
+        def finder(ox: int, oy: int) -> None:
+            for y in range(-1, 8):
+                for x in range(-1, 8):
+                    gx, gy = ox + x, oy + y
+                    if not (0 <= gx < n and 0 <= gy < n):
+                        continue
+                    if 0 <= x <= 6 and 0 <= y <= 6:
+                        ring = x in (0, 6) or y in (0, 6)
+                        core = 2 <= x <= 4 and 2 <= y <= 4
+                        grid[gy][gx] = ring or core
+                    else:
+                        grid[gy][gx] = False   # 定位块周围的留白
+
+        finder(0, 0)
+        finder(n - 7, 0)
+        finder(0, n - 7)
+        return grid
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, False)
+        painter.fillRect(self.rect(), QColor("#ffffff"))
+
+        count = self.MODULES + self.QUIET * 2
+        mod = self.width() / float(count)
+        offset = self.QUIET * mod
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#000000"))
+        for y, row in enumerate(self._grid):
+            for x, filled in enumerate(row):
+                if filled:
+                    painter.drawRect(QRectF(offset + x * mod,
+                                            offset + y * mod, mod, mod))
+
+
+class BsodWindow(QWidget):
+    """模拟 Windows 蓝屏（BSOD）全屏界面：
+
+    - 纯蓝底 #0078d7、白色细体字，内容左对齐、整体居中，宽度上限 860；
+    - 大号哭脸 + 提示语 + “xx% 完成” + 假二维码 + 停止代码；
+    - 进入时淡入；“xx% 完成”随机步进（偶尔卡顿），到 100% 后停留 2 秒
+      自动关闭（另有总时长兜底）；
     - 按 Esc / Ctrl+W 可提前退出模拟；
     - 关闭后通过 on_close 回调结束目标演示进程。
     """
 
-    AUTO_CLOSE_SECONDS = 40   # 总时长兜底，避免窗口永远关不掉
+    AUTO_CLOSE_SECONDS = 75   # 总时长兜底，避免窗口永远关不掉
 
     def __init__(self, on_close=None):
         super().__init__(None)
         self._on_close = on_close
         self._closed = False
         self._percent_value = 0
+        self._fade_started = False
 
+        self.setObjectName("bsodWindow")
         self.setWindowTitle("Windows")
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setStyleSheet("background-color: #0078d7;")
+        self.setStyleSheet("#bsodWindow { background-color: #0078d7; }")
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(90, 70, 90, 70)
-        layout.setSpacing(26)
+        self._build_ui()
+        self._build_timers()
 
-        smile = QLabel(":(")
-        smile.setAlignment(Qt.AlignCenter)
-        smile.setStyleSheet(
-            "color: #ffffff; font-family: 'Segoe UI';"
-            "font-size: 120px; font-weight: 300;"
+    # ---------- 界面 ----------
+    def _label(self, text: str, px: int, weight=QFont.Normal,
+               color: str = "#ffffff", family: str = "Microsoft YaHei UI",
+               wrap: bool = False) -> QLabel:
+        label = QLabel(text, self._content)
+        font = QFont(family)
+        font.setPixelSize(px)
+        font.setWeight(weight)
+        label.setFont(font)
+        label.setStyleSheet(
+            f"background-color: transparent; color: {color};"
         )
+        label.setWordWrap(wrap)
+        return label
 
-        message = QLabel(
-            "你的电脑遇到问题，需要重新启动。\n"
-            "我们只收集某些错误信息，然后为你重新启动。"
-        )
-        message.setAlignment(Qt.AlignCenter)
-        message.setWordWrap(True)
-        message.setStyleSheet(
-            "color: #ffffff; font-family: 'Microsoft YaHei UI'; font-size: 30px;"
-        )
+    def _build_ui(self):
+        vw, vh = _screen_size()
 
-        self._percent_label = QLabel("0% 完成")
-        self._percent_label.setAlignment(Qt.AlignCenter)
-        self._percent_label.setStyleSheet(
-            "color: #ffffff; font-family: 'Microsoft YaHei UI'; font-size: 22px;"
-        )
+        # 字号 / 间距按 bsod.html 的 clamp() 规则换算（对应 vw / vh）
+        sad_px = _clamp(64, vw * 0.11, 128)
+        msg_px = _clamp(16, vw * 0.019, 24)
+        detail_px = _clamp(12, vw * 0.0115, 14)
 
-        stop_code = QLabel(
-            "停止代码: CRITICAL_PROCESS_DIED\n\n"
-            "如需了解详细信息，请访问 https://www.windows.com/stopcode\n\n"
-            "（模拟蓝屏：按 Esc 退出）"
-        )
-        stop_code.setAlignment(Qt.AlignCenter)
-        stop_code.setWordWrap(True)
-        stop_code.setStyleSheet(
-            "color: #bcd9f5; font-family: 'Microsoft YaHei UI'; font-size: 15px;"
-        )
+        # HTML 的 padding: 5vh 8vw（宽度很夸张时给左右边距设个上限）
+        h_margin = min(max(40, int(vw * 0.08)), 200)
+        v_margin = max(32, int(vh * 0.05))
+        gap_sad = _clamp(24, vh * 0.04, 48)
+        gap_msg = _clamp(20, vh * 0.035, 40)
+        gap_pct = _clamp(24, vh * 0.05, 56)
+        gap_detail = _clamp(16, vw * 0.025, 28)
+        qr_px = 84 if vw <= 520 else 100
 
-        layout.addStretch(1)
-        layout.addWidget(smile)
-        layout.addWidget(message)
-        layout.addWidget(self._percent_label)
-        layout.addSpacing(24)
-        layout.addWidget(stop_code)
-        layout.addStretch(1)
+        self._content = QWidget(self)
+        # .screen 的 max-width：先按屏幕宽度定，全屏后 resizeEvent 再校正
+        self._content.setFixedWidth(min(860, vw))
+        self._content.setStyleSheet("background-color: transparent;")
+
+        col = QVBoxLayout(self._content)
+        col.setContentsMargins(h_margin, v_margin, h_margin, v_margin)
+        col.setSpacing(0)
+
+        col.addWidget(self._label(":(", sad_px, QFont.ExtraLight, family="Segoe UI"))
+        col.addSpacing(gap_sad)
+
+        col.addWidget(self._label(
+            "你的电脑遇到问题，需要重新启动。"
+            "我们只收集某些错误信息，然后为你重新启动。",
+            msg_px, QFont.Light, wrap=True,
+        ))
+        col.addSpacing(gap_msg)
+
+        # 百分比单独一行，数值随计时器刷新
+        self._percent_label = self._label("0% 完成", msg_px, QFont.Light)
+        col.addWidget(self._percent_label)
+        col.addSpacing(gap_pct)
+
+        details = QHBoxLayout()
+        details.setContentsMargins(0, 0, 0, 0)
+        details.setSpacing(gap_detail)
+
+        self._qr = _FakeQRCode(qr_px, self._content)
+        details.addWidget(self._qr, 0, Qt.AlignTop)
+
+        info_box = QVBoxLayout()
+        info_box.setContentsMargins(0, 0, 0, 0)
+        info_box.setSpacing(max(4, int(detail_px * 0.7)))
+        info_box.addWidget(self._label(
+            "有关此问题的详细信息和可能的解决方法，请访问 "
+            "https://www.windows.com/stopcode",
+            detail_px, QFont.Light, "#ebf4fc", wrap=True,
+        ))
+        info_box.addWidget(self._label(
+            "如果致电支持人员，请向他们提供以下信息：\n"
+            "停止代码：CRITICAL_PROCESS_DIED",
+            detail_px, QFont.Light, "#ebf4fc", wrap=True,
+        ))
+        details.addLayout(info_box, 1)
+        col.addLayout(details)
+
+        # 内容整体水平、垂直居中（文字左对齐）
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addStretch(1)
+
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        row.addStretch(1)
+        row.addWidget(self._content)
+        row.addStretch(1)
+        root.addLayout(row)
+
+        root.addStretch(1)
+
+    def _build_timers(self):
+        # 淡入（对应 bsod.html 的 fadeIn 动画）
+        self._effect = QGraphicsOpacityEffect(self._content)
+        self._effect.setOpacity(0.0)
+        self._content.setGraphicsEffect(self._effect)
+
+        self._fade = QPropertyAnimation(self._effect, b"opacity", self)
+        self._fade.setDuration(600)
+        self._fade.setStartValue(0.0)
+        self._fade.setEndValue(1.0)
+        self._fade.setEasingCurve(QEasingCurve.OutCubic)
 
         self._percent_timer = QTimer(self)
-        self._percent_timer.setInterval(120)
+        self._percent_timer.setSingleShot(True)
         self._percent_timer.timeout.connect(self._advance_percent)
-        self._percent_timer.start()
 
         self._auto_close_timer = QTimer(self)
         self._auto_close_timer.setSingleShot(True)
         self._auto_close_timer.timeout.connect(self.close)
         self._auto_close_timer.start(self.AUTO_CLOSE_SECONDS * 1000)
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._fade_started:
+            self._fade_started = True
+            self._fade.start()
+            self._schedule_percent()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # 固定内容列宽度（≤860），避免 QLabel 的 sizeHint 把整列挤窄，
+        # 保证和网页版一样是“860 宽的内容块 + 8vw 内边距”。
+        target = min(860, self.width())
+        if self._content.width() != target:
+            self._content.setFixedWidth(target)
+
+    # ---------- 进度 ----------
+    def _schedule_percent(self):
+        # 像真的一样忽快忽慢，偶尔停一下
+        interval = random.randint(350, 900)
+        if random.random() < 0.07:
+            interval += random.randint(600, 1200)
+        self._percent_timer.start(interval)
+
     def _advance_percent(self):
-        self._percent_value = min(100, self._percent_value + 1)
+        if self._percent_value >= 100 or self._closed:
+            return
+        self._percent_value = min(100, self._percent_value + random.randint(1, 3))
         self._percent_label.setText(f"{self._percent_value}% 完成")
         if self._percent_value >= 100:
-            self._percent_timer.stop()
-            # 100% 后停留 2 秒再自动关闭
+            # 100% 后停留 2 秒再自动关闭（网页版是循环，这里要收场）
             QTimer.singleShot(2000, self.close)
+            return
+        self._schedule_percent()
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape:
@@ -783,6 +953,7 @@ class BsodWindow(QWidget):
         try:
             self._percent_timer.stop()
             self._auto_close_timer.stop()
+            self._fade.stop()
         except Exception:
             pass
         if not self._closed:
@@ -797,7 +968,7 @@ class BsodWindow(QWidget):
 
 # ---------- 模拟进程异常（Windows 错误报告） ----------
 class WerWindow(QWidget):
-    """模拟 Windows“正在向 microsoft 报告问题”对话框。
+    """模拟 Windows“正在向 Microsoft 报告问题”对话框。
 
     调用方（DismissGuard）会在弹出本窗口的同时结束目标演示进程，这里只负责
     显示一个足够像 Windows 错误报告（WER）的界面，并在若干秒后自动关闭。
@@ -810,7 +981,7 @@ class WerWindow(QWidget):
         self._on_close = on_close
         self._closed = False
 
-        self.setWindowTitle("Windows 正在向 microsoft 报告问题")
+        self.setWindowTitle("Windows 正在向 Microsoft 报告问题")
         self.setWindowFlags(
             Qt.Window | Qt.WindowStaysOnTopHint
             | Qt.CustomizeWindowHint | Qt.WindowTitleHint
@@ -851,7 +1022,7 @@ class WerWindow(QWidget):
             f"{process_name or '演示程序'} 已停止工作"
         )
         title.setStyleSheet("font-size: 17px; font-weight: bold;")
-        subtitle = QLabel("Windows 正在向 microsoft 报告问题")
+        subtitle = QLabel("Windows 正在向 Microsoft 报告问题")
         subtitle.setStyleSheet("font-size: 14px; color: #333333;")
         title_box.addWidget(title)
         title_box.addWidget(subtitle)
@@ -859,7 +1030,7 @@ class WerWindow(QWidget):
         layout.addLayout(header)
 
         detail = QLabel(
-            "Windows 正在向 microsoft 报告问题。\n"
+            "Windows 正在向 Microsoft 报告问题。\n"
             "如果找到解决方案，Windows 将在下次登录时通知你。\n\n"
             "正在检查该问题的解决方案…"
         )
@@ -1110,7 +1281,7 @@ class DismissGuard(QObject):
         listener.triggered.connect(self._on_hotkey_triggered)
         listener.cancel_triggered.connect(self._on_cancel_hotkey)
         listener.error_occurred.connect(
-            lambda msg: print(f"[防拖堂] 全局快捷键监听失败：{msg}")
+            lambda msg: logger.error("全局快捷键监听失败：%s", msg)
         )
         listener.start()
         self._hotkey_listener = listener
@@ -1152,7 +1323,7 @@ class DismissGuard(QObject):
             self._pending_timer.stop()
         self._pending = None
         if reason:
-            print(f"[防拖堂] 已取消待执行的防拖堂任务（{reason}）")
+            logger.info("已取消待执行的防拖堂任务（%s）", reason)
         return True
 
     def _notify(self, text: str):
@@ -1165,7 +1336,7 @@ class DismissGuard(QObject):
                 return
             except Exception:
                 pass
-        print(f"[防拖堂] {text}")
+        logger.info("%s", text)
 
     def _pending_timer_start(self, seconds: int):
         if self._pending_timer is None:
@@ -1235,9 +1406,11 @@ class DismissGuard(QObject):
                 delay = self._delay_seconds()
                 if delay > 0:
                     label = f"[{subject}] " if subject else ""
-                    print(f"[防拖堂] {label}{t_str} 已下课，"
-                          f"{delay // 60} 分钟后显示防拖堂页面"
-                          f"（Ctrl+Shift+C 可取消）")
+                    logger.info(
+                        "%s%s 已下课，%d 分钟后显示防拖堂页面"
+                        "（Ctrl+Shift+C 可取消）",
+                        label, t_str, delay // 60,
+                    )
                 self._pending_timer_start(delay)
                 break
 
@@ -1256,7 +1429,7 @@ class DismissGuard(QObject):
         # 延迟期间演示进程可能已经退出：此时说明没有拖堂，不再弹窗
         if procs and not is_any_process_running(procs):
             label = f"[{subject}] " if subject else ""
-            print(f"[防拖堂] 延迟结束时{label}演示进程已退出，取消本次弹窗")
+            logger.info("延迟结束时%s演示进程已退出，取消本次弹窗", label)
             return
 
         self._pending_processes = procs
@@ -1314,12 +1487,12 @@ class DismissGuard(QObject):
         procs = self._pending_processes or self._presentation_processes()
         process_name = procs[0] if procs else "演示程序"
 
-        # 模拟进程异常：按设置结束目标进程，再显示“正在向 microsoft 报告问题”
+        # 模拟进程异常：按设置结束目标进程，再显示“正在向 Microsoft 报告问题”
         if self._kill_on_dismiss():
             killed = kill_processes(procs)
-            print(f"[防拖堂] 模拟进程异常：已结束 {procs}（成功={killed}）")
+            logger.info("模拟进程异常：已结束 %s（成功=%s）", procs, killed)
         else:
-            print("[防拖堂] 已关闭“结束演示进程”，WER 弹出时跳过结束进程")
+            logger.info("已关闭“结束演示进程”，WER 弹出时跳过结束进程")
         self._pending_processes = []
 
         self._active_window = WerWindow(
@@ -1354,4 +1527,4 @@ class DismissGuard(QObject):
         if self._kill_on_dismiss():
             kill_processes(procs)
         else:
-            print("[防拖堂] 已关闭“结束演示进程”，关闭界面后跳过结束进程")
+            logger.info("已关闭“结束演示进程”，关闭界面后跳过结束进程")

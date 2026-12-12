@@ -1,17 +1,20 @@
 # -*- coding: utf-8 -*-
 """自动更新：检查、下载、替换。"""
-import os
-import sys
 import json
+import logging
+import os
+import subprocess
+import sys
 import tempfile
 import urllib.request
 import zipfile
-import subprocess
 
 from PyQt5.QtCore import QThread, pyqtSignal
 
 from .config import CURRENT_VERSION, UPDATE_API_URL
 from .utils import parse_version
+
+logger = logging.getLogger(__name__)
 
 
 class UpdateChecker(QThread):
@@ -29,9 +32,13 @@ class UpdateChecker(QThread):
             download_url = data.get("url") or ""
             changelog = data.get("changelog") or "无更新说明"
             if latest_ver and parse_version(latest_ver) > parse_version(CURRENT_VERSION):
+                logger.info("检查更新：发现新版本 %s（当前 %s）",
+                            latest_ver, CURRENT_VERSION)
                 self.update_available.emit(latest_ver, download_url, changelog)
+            else:
+                logger.info("检查更新：已是最新版本（%s）", CURRENT_VERSION)
         except Exception as e:
-            print(f"检查更新失败: {e}")
+            logger.warning("检查更新失败：%s", e)
             self.error_occurred.emit(str(e))
 
 
@@ -50,6 +57,7 @@ class UpdateDownloader(QThread):
 
     def run(self):
         try:
+            logger.info("开始下载更新：%s", self.url)
             tmp_root = tempfile.mkdtemp(prefix="name_picker_update_")
             zip_path = os.path.join(tmp_root, "update.zip")
 
@@ -60,6 +68,7 @@ class UpdateDownloader(QThread):
                 with open(zip_path, "wb") as f:
                     while True:
                         if self._cancelled:
+                            logger.info("更新下载已取消")
                             self.error_occurred.emit("已取消")
                             return
                         chunk = resp.read(8192)
@@ -91,11 +100,14 @@ class UpdateDownloader(QThread):
                     break
 
             if not new_dir:
+                logger.error("更新失败：压缩包中未找到 name_picker.exe")
                 self.error_occurred.emit("压缩包中未找到 name_picker.exe")
                 return
+            logger.info("更新包已下载并解压：%s", new_dir)
             self.progress.emit(100)
             self.finished_ok.emit(new_dir)
         except Exception as e:
+            logger.error("下载或解压更新失败：%s", e)
             self.error_occurred.emit(f"{type(e).__name__}: {e}")
 
 
@@ -127,7 +139,8 @@ def launch_updater(new_dir: str) -> bool:
     try:
         with open(bat_path, "w", encoding=bat_encoding, newline="") as f:
             f.write(script)
-    except Exception:
+    except Exception as e:
+        logger.error("写入更新脚本失败：%s", e)
         return False
 
     try:
@@ -139,6 +152,8 @@ def launch_updater(new_dir: str) -> bool:
             creationflags=creationflags,
             close_fds=True,
         )
+        logger.info("已启动更新脚本：%s", bat_path)
         return True
-    except Exception:
+    except Exception as e:
+        logger.error("启动更新脚本失败：%s", e)
         return False

@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """插件管理窗口：查看、启用/禁用、重载插件，并管理抽取历史。"""
+import logging
 import os
 
 from PyQt5 import uic
@@ -13,6 +14,8 @@ from PyQt5.QtWidgets import (
 from ..config import ui_path
 
 PluginUIForm, _ = uic.loadUiType(ui_path("plugin_window.ui"))
+
+logger = logging.getLogger(__name__)
 
 
 class PluginWindow(QDialog, PluginUIForm):
@@ -135,8 +138,12 @@ class PluginWindow(QDialog, PluginUIForm):
         try:
             self.owner.plugin_manager.reload()
         except Exception as e:
+            logger.exception("重新加载插件失败")
             QMessageBox.critical(self, "重新加载失败", f"{type(e).__name__}: {e}")
             return
+        logger.info("重新加载插件：%d 个可用，%d 个失败",
+                    len(self.owner.plugin_manager.plugins),
+                    len(self.owner.plugin_manager.errors))
         self._refresh("已重新加载")
         try:
             self.owner._refresh_status()

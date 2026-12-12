@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """名单管理窗口（独立窗口）。"""
+import logging
 import os
 import re
 
@@ -15,6 +16,8 @@ from ..utils import read_csv_names, read_xlsx_columns, save_csv
 from .weight_dialog import WeightDialog
 
 AdminUIForm, _ = uic.loadUiType(ui_path("admin_window.ui"))
+
+logger = logging.getLogger(__name__)
 
 
 class AdminWindow(QDialog, AdminUIForm):
@@ -127,10 +130,11 @@ class AdminWindow(QDialog, AdminUIForm):
         if csv_out:
             try:
                 save_csv(csv_out, self.owner.records)
-            except Exception as e:
-                print(f"导出 CSV 失败：{e}")
+            except Exception:
+                logger.exception("导出 CSV 失败：%s", csv_out)
 
         msg = f"导入 {added} 人"
+        logger.info("导入名单：新增 %d 人，重复跳过 %d 人", added, skipped)
         if skipped:
             msg += f"，跳过 {skipped} 个重复姓名"
         if csv_out:
@@ -149,6 +153,7 @@ class AdminWindow(QDialog, AdminUIForm):
             if 0 <= r < len(recs):
                 del recs[r]
         self.owner.save_data()
+        logger.info("删除名单记录 %d 条", len(rows))
         self._refresh()
 
     def clear_all(self):
@@ -156,8 +161,10 @@ class AdminWindow(QDialog, AdminUIForm):
             return
         if QMessageBox.question(self, "确认", "确定清空全部名单吗？此操作不可恢复。") != QMessageBox.Yes:
             return
+        total = len(self.owner.records)
         self.owner.records.clear()
         self.owner.save_data()
+        logger.info("清空全部名单（原 %d 条）", total)
         self._refresh()
 
     def open_weight_dialog(self):
@@ -171,6 +178,7 @@ class AdminWindow(QDialog, AdminUIForm):
         if not ok:
             return
         if not ADMIN_PASSWORD in pwd: # 特殊密码判断方法，防止被偷看
+            logger.warning("后台管理密码错误")
             QMessageBox.critical(self, "验证失败", "密码错误！")
             return
 
@@ -181,5 +189,6 @@ class AdminWindow(QDialog, AdminUIForm):
                 if r["name"] in new_weights:
                     r["weight"] = new_weights[r["name"]]
             self.owner.save_data()
+            logger.info("更新 %d 人的权重", len(new_weights))
             self._refresh()
             QMessageBox.information(self, "成功", "权重已更新并保存。")

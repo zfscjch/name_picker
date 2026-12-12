@@ -38,9 +38,12 @@
 """
 import copy
 import json
+import logging
 import os
 
 from .config import ui_path
+
+logger = logging.getLogger(__name__)
 
 PET_CONFIG_PATH = ui_path("pet_config.json")
 
@@ -211,6 +214,7 @@ def _read_json_file(path: str):
         with open(path, encoding="utf-8") as f:
             return json.load(f)
     except Exception:
+        logger.warning("读取配置文件失败：%s", path, exc_info=True)
         return None
 
 
@@ -220,8 +224,9 @@ def _backup_broken_config() -> None:
     try:
         if not os.path.exists(backup):
             os.replace(PET_CONFIG_PATH, backup)
+            logger.warning("pet_config.json 无法解析，已备份为 %s", backup)
     except Exception:
-        pass
+        logger.warning("备份损坏的 pet_config.json 失败", exc_info=True)
 
 
 def _config_from_legacy_files() -> dict:
@@ -259,6 +264,7 @@ def save_pet_config(cfg: dict) -> bool:
             json.dump(cfg, f, ensure_ascii=False, indent=2)
         return True
     except Exception:
+        logger.error("保存 pet_config.json 失败：%s", PET_CONFIG_PATH, exc_info=True)
         return False
 
 
@@ -271,6 +277,7 @@ def load_pet_config() -> dict:
             if _is_legacy_layout(data):
                 # 旧版 / 扁平结构：顺手写回统一格式
                 save_pet_config(cfg)
+                logger.info("检测到旧版桌宠配置，已写回统一格式")
             return cfg
         # 内容损坏：备份后重新生成
         _backup_broken_config()

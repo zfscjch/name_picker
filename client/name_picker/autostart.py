@@ -15,11 +15,14 @@
 并可用 open_startup_folder() 引导用户手动添加。
 """
 import json
+import logging
 import os
 import subprocess
 import sys
 
 from .config import AUTOSTART_KEY, BASE_DIR, get_entry_script
+
+logger = logging.getLogger(__name__)
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 STARTUP_APPROVED_KEY = (
@@ -46,7 +49,7 @@ def _set_error(message: str):
     global _last_error
     _last_error = message or ""
     if message:
-        print(f"[开机自启] {message}")
+        logger.warning("开机自启：%s", message)
 
 
 # ---------- 启动命令 / 路径 ----------
@@ -368,7 +371,7 @@ def set_autostart(enable: bool) -> bool:
 
         hint = "" if _is_admin() else "（当前未以管理员身份运行）"
         _last_error = "；".join(errors) + hint
-        print(f"[开机自启] 全部方式失败：{_last_error}")
+        logger.error("开机自启全部方式失败：%s", _last_error)
         return False
 
     ok = _delete_run_value()
