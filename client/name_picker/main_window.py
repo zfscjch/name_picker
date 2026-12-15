@@ -8,7 +8,7 @@ from typing import List
 
 from PyQt5 import uic
 from PyQt5.QtCore import Qt, QTimer, QUrl, QT_VERSION_STR, PYQT_VERSION_STR
-from PyQt5.QtGui import QDesktopServices
+from PyQt5.QtGui import QDesktopServices, QFont, QFontMetrics, QTextCursor
 from PyQt5.QtWidgets import (
     QMainWindow, QMessageBox, QProgressDialog, QListWidgetItem, QApplication, QDialog,
 )
@@ -44,8 +44,16 @@ class NamePickerUI(QMainWindow, MainUIForm):
         # 首次运行没有配置文件时，自动生成默认的 pet_config.json / dismiss_config.json
         ensure_default_configs()
 
-        # .ui 中显示区的完整样式（边框、圆角、滚动条等）；动画时只替换字号
+        # .ui 中显示区的完整样式（边框、圆角、滚动条等）
         self._display_base_qss = self.display.styleSheet()
+        # 字号不再写死成 48/36/28px：抽取时按“结果人数 + 结果区实际高度”自适应，
+        # 保证抽到的人能一次全部看到（窗口较小时原来 5 个人只显示得下 3 个）。
+        self._display_qss = re.sub(
+            r"font-size:\s*\d+px;", "", self._display_base_qss, count=1,
+        )
+        self.display.setStyleSheet(self._display_qss)
+        self._display_min_font = 14
+        self._display_max_font = 72
 
         self.records: List[dict] = []
         self.data_path = os.path.join(BASE_DIR, "name_picker_data.json")
@@ -59,6 +67,11 @@ class NamePickerUI(QMainWindow, MainUIForm):
         self._anim_final: List[str] = []
         self._anim_ticks = 0
         self._anim_total_ticks = 26
+        # 兜底定时器：动画定时器万一没能收尾（事件循环被占用 / 被意外停掉），
+        # 也一定会把按钮从“抽取中…”恢复回来，避免界面卡死。
+        self._anim_watchdog = QTimer(self)
+        self._anim_watchdog.setSingleShot(True)
+        self._anim_watchdog.timeout.connect(self._force_finish_animation)
 
         self._progress_dialog = None
         self._downloader = None
@@ -279,6 +292,26 @@ class NamePickerUI(QMainWindow, MainUIForm):
         if self._pet is not None and self._pet.isVisible():
             self._pet.hide_all_ui()
             self._pet.hide()
+        # 自愈：动画早已结束、按钮却还停在“抽取中…”时，重新显示窗口即恢复
+        self._recover_draw_button()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # 窗口大小变化后重新排版结果，保证名字始终完整可见
+        if self._anim_timer.isActive():
+            return
+        text = self.display.toPlainText()
+        if text.strip():
+            self._apply_display_style(text)
+            self._scroll_display_to_top()
+
+    def _recover_draw_button(self):
+        if self.draw_btn.isEnabled() or self._anim_timer.isActive():
+            return
+        logger.warning(
+            "检测到按钮停在“抽取中…”，已自动恢复（ticks=%s）", self._anim_ticks,
+        )
+        self._finish_animation()
 
     def hideEvent(self, event):
         super().hideEvent(event)
@@ -308,6 +341,12 @@ class NamePickerUI(QMainWindow, MainUIForm):
     def _cleanup_threads(self):
         if self._anim_timer.isActive():
             self._anim_timer.stop()
+        if self._anim_watchdog.isActive():
+            self._anim_watchdog.stop()
+        # 兜底：动画定时器被停掉后按钮不能留在“抽取中…”，否则界面再也抽不了
+        if not self.draw_btn.isEnabled():
+            self.draw_btn.setEnabled(True)
+            self.draw_btn.setText("开始抽取")
         try:
             if self.update_checker and self.update_checker.isRunning():
                 # 网络异常时 QThread 可能挂很久；等不到就直接终止，避免退出崩溃
@@ -573,6 +612,9 @@ class NamePickerUI(QMainWindow, MainUIForm):
         return names, plugin_name
 
     def draw(self):
+        if self._anim_timer.isActive():
+            # 动画进行中的重复触发（快捷键 / 连点）直接忽略，避免状态错乱
+            return
         if not self.records:
             QMessageBox.warning(self, "提示", "名单为空，请先点“名单管理”导入或添加。")
             return
@@ -668,13 +710,78 @@ class NamePickerUI(QMainWindow, MainUIForm):
             return None, None
         return names, plugin_name
 
-    def _apply_display_style(self, k: int):
-        size = 72 if k == 1 else (48 if k <= 3 else (36 if k <= 8 else 28))
-        qss = re.sub(
-            r"font-size:\s*\d+px;", f"font-size: {size}px;",
-            self._display_base_qss, count=1,
+    # ---------- 结果区 ----------
+    def _display_font(self, size: int) -> QFont:
+        font = QFont(self.display.font())
+        font.setPixelSize(max(1, int(size)))
+        font.setBold(True)
+        return font
+
+    def _fit_display_font(self, line_count: int, longest: str) -> int:
+        """二分查找能把所有行都放下的最大字号。"""
+        viewport = self.display.viewport().size()
+        max_w = max(24, viewport.width() - 12)   # 留出 padding / 滚动条余量
+        max_h = max(24, viewport.height() - 10)
+        line_count = max(1, int(line_count))
+        low, high = self._display_min_font, self._display_max_font
+        best = self._display_min_font
+        while low <= high:
+            mid = (low + high) // 2
+            metrics = QFontMetrics(self._display_font(mid))
+            if (
+                metrics.lineSpacing() * line_count <= max_h
+                and metrics.horizontalAdvance(longest or "") <= max_w
+            ):
+                best = mid
+                low = mid + 1
+            else:
+                high = mid - 1
+        return best
+
+    @staticmethod
+    def _preferred_display_font(line_count: int) -> int:
+        """沿用人数的“期望字号”设计值，只在放不下时才缩小。"""
+        if line_count <= 1:
+            return 72
+        if line_count <= 3:
+            return 48
+        if line_count <= 8:
+            return 36
+        return 28
+
+    def _apply_display_style(self, text: str):
+        """按当前结果自适应字号，保证抽到的人能一次看全。
+
+        字号不再写死成 72/48/36/28：结果多、窗口小时自动缩小，
+        缩到最小字号仍然放不下（例如一次抽几十人）才保留滚动条。
+        """
+        lines = (text or "").split("\n")
+        longest = max(lines, key=len) if lines else ""
+        size = min(
+            self._preferred_display_font(len(lines)),
+            self._fit_display_font(len(lines), longest),
         )
-        self.display.setStyleSheet(qss)
+        self.display.setFont(self._display_font(size))
+
+        # QTextDocument 的真实排版高度和 QFontMetrics 估算可能差一两像素，再兜一层
+        viewport_h = max(24, self.display.viewport().height() - 8)
+        document = self.display.document()
+        document.setTextWidth(max(24, self.display.viewport().width()))
+        while size > self._display_min_font and document.size().height() > viewport_h:
+            size -= 1
+            self.display.setFont(self._display_font(size))
+
+    def _scroll_display_to_top(self):
+        """把结果区滚回顶部，避免只看到结果的后半截。"""
+        try:
+            cursor = self.display.textCursor()
+            cursor.movePosition(QTextCursor.Start)
+            self.display.setTextCursor(cursor)
+            scrollbar = self.display.verticalScrollBar()
+            if scrollbar is not None:
+                scrollbar.setValue(0)
+        except Exception:
+            pass
 
     def _set_display_text(self, text: str):
         self.display.setText(text)
@@ -683,22 +790,28 @@ class NamePickerUI(QMainWindow, MainUIForm):
         cursor = self.display.textCursor()
         cursor.clearSelection()
         self.display.setTextCursor(cursor)
+        self._apply_display_style(text)
+        self._scroll_display_to_top()
 
+    # ---------- 抽取动画 ----------
     def _start_animation(self, names_pool: List[str], final_result: List[str]):
         self._anim_pool = names_pool
         self._anim_final = final_result
         self._anim_ticks = 0
-        self._apply_display_style(len(final_result))
         self.display.clear()
+        self._apply_display_style("\n".join(final_result))
         self.draw_btn.setEnabled(False)
         self.draw_btn.setText("抽取中…")
         self._anim_timer.start()
+        # 动画理论耗时 26×70ms，多给一点余量后强制收尾
+        self._anim_watchdog.start(
+            self._anim_timer.interval() * (self._anim_total_ticks + 12)
+        )
 
     def _anim_tick(self):
         self._anim_ticks += 1
         k = len(self._anim_final)
         if self._anim_ticks >= self._anim_total_ticks:
-            self._anim_timer.stop()
             self._finish_animation()
             return
         if k == 1:
@@ -708,15 +821,35 @@ class NamePickerUI(QMainWindow, MainUIForm):
             self._set_display_text("\n".join(picks))
 
     def _finish_animation(self):
-        self._set_display_text("\n".join(self._anim_final))
-        self.draw_btn.setEnabled(True)
-        self.draw_btn.setText("开始抽取")
-        title = self._base_title or "随机点名器"
-        if self._last_plugin:
-            title = f"{title} — 插件：{self._last_plugin}"
-        self.setWindowTitle(title)
+        """结束动画并恢复按钮；无论显示环节是否出错都不能把界面卡在“抽取中…”。"""
+        self._anim_watchdog.stop()
+        self._anim_timer.stop()
+        self._anim_ticks = self._anim_total_ticks
+        try:
+            self._set_display_text("\n".join(self._anim_final))
+            title = self._base_title or "随机点名器"
+            if self._last_plugin:
+                title = f"{title} — 插件：{self._last_plugin}"
+            self.setWindowTitle(title)
+        finally:
+            self.draw_btn.setEnabled(True)
+            self.draw_btn.setText("开始抽取")
+
+    def _force_finish_animation(self):
+        """兜底：动画定时器没能正常收尾时强制恢复界面。"""
+        if not self._anim_timer.isActive() and self.draw_btn.isEnabled():
+            return
+        logger.warning(
+            "抽取动画未能正常结束（ticks=%s），已强制恢复界面", self._anim_ticks,
+        )
+        self._finish_animation()
 
     def closeEvent(self, event):
+        # 动画还没播完就关窗口（点 X / Alt+F4）时，_cleanup_threads 会停掉动画定时器，
+        # 以前按钮就永远停在“抽取中…”：关掉窗口、再从桌宠打开，既没法再抽、
+        # 结果区又是动画的半截随机名字。这里先把结果落地并恢复按钮，再做清理。
+        if self._anim_timer.isActive():
+            self._finish_animation()
         self._cleanup_threads()
         super().closeEvent(event)
 

@@ -1,0 +1,316 @@
+{
+  "version": 1,
+  "default": "deepseek",
+  "appearances": [
+    {
+      "id": "deepseek",
+      "name": "DeepSeek Chan",
+      "pet_action": "pet_actions.png",
+      "source": "pics/All.webp",
+      "static": "pet.png",
+      "walk": {
+        "svg": "pet_walk.svg",
+        "frames": [
+          "pet_walk_1.png",
+          "pet_walk_2.png",
+          "pet_walk_3.png",
+          "pet_walk_4.png",
+          "pet_walk_5.png",
+          "pet_walk_6.png",
+          "pet_walk_7.png",
+          "pet_walk_8.png"
+        ]
+      },
+      "actions": [
+        {
+          "id": "idle",
+          "name": "待机",
+          "row": 0,
+          "frames": 7,
+          "interval_ms": 180,
+          "loop": true
+        },
+        {
+          "id": "wave",
+          "name": "招手",
+          "row": 1,
+          "frames": 4,
+          "interval_ms": 130,
+          "loop": false
+        },
+        {
+          "id": "sleep",
+          "name": "睡觉",
+          "row": 2,
+          "frames": 6,
+          "interval_ms": 220,
+          "loop": false,
+          "hold_last": true,
+          "block_walk": true
+        },
+        {
+          "id": "pet_head",
+          "name": "摸摸头",
+          "menu_label": "💗  摸摸头",
+          "say": [
+            "嘿嘿，好舒服～",
+            "再摸一下嘛",
+            "咕噜咕噜…",
+            "最喜欢你啦～"
+          ],
+          "say_seconds": 3.0,
+          "hearts": 5,
+          "jump": 14
+        },
+        {
+          "id": "fish",
+          "name": "喂小鱼干",
+          "menu_label": "🐟  喂小鱼干",
+          "row": 5,
+          "frames": 8,
+          "interval_ms": 150,
+          "loop": true,
+          "duration_ms": 3200,
+          "block_walk": true,
+          "say": [
+            "小鱼干！最喜欢了～",
+            "吃饱啦，有力气走路了！",
+            "嗷呜——谢谢投喂！"
+          ],
+          "say_seconds": 3.5,
+          "hearts": 8,
+          "jump": 10,
+          "walk_boost_seconds": 45
+        },
+        {
+          "id": "tease",
+          "name": "跳一下",
+          "menu_label": "🤸  跳一下",
+          "say": [
+            "哇！跳这么高！",
+            "看我表演一个鲤鱼跳龙门！"
+          ],
+          "say_seconds": 3.0,
+          "hearts": 3,
+          "jump": 22
+        },
+        {
+          "id": "drum",
+          "name": "敲鼓",
+          "menu_label": "🥁  敲一段",
+          "row": 4,
+          "frames": 6,
+          "interval_ms": 120,
+          "loop": true,
+          "duration_ms": 3500,
+          "block_walk": true,
+          "say": [
+            "咚咚咚！给你来一段～",
+            "听我敲一段小鼓！"
+          ],
+          "say_seconds": 2.6
+        },
+        {
+          "id": "study",
+          "name": "陪我学习",
+          "menu_label": "📚  陪我学习",
+          "menu_active_label": "📚  结束学习",
+          "row": 3,
+          "frames": 6,
+          "interval_ms": 180,
+          "loop": true,
+          "toggle": true,
+          "block_walk": true,
+          "pause_walk": true,
+          "say": [
+            "一起学习吧～",
+            "翻开小本本，认真模式启动！"
+          ],
+          "say_seconds": 3.0,
+          "stop_say": [
+            "学习结束，休息一下～"
+          ],
+          "stop_say_seconds": 2.5
+        }
+      ]
+    },
+    {
+      "id": "nailong",
+      "name": "奶龙",
+      "pet_action": "pet_actions_nailong.png",
+      "source": "pics/nailong.webp",
+      "static": "pet_nailong.png",
+      "walk": {
+        "svg": "pet_walk_nailong.svg",
+        "frames": [
+          "pet_walk_nailong_1.png",
+          "pet_walk_nailong_2.png",
+          "pet_walk_nailong_3.png",
+          "pet_walk_nailong_4.png",
+          "pet_walk_nailong_5.png",
+          "pet_walk_nailong_6.png",
+          "pet_walk_nailong_7.png",
+          "pet_walk_nailong_8.png"
+        ]
+      },
+      "actions": [
+        {
+          "id": "idle",
+          "name": "待机",
+          "row": 0,
+          "frames": 7,
+          "interval_ms": 180,
+          "loop": true
+        },
+        {
+          "id": "wave",
+          "name": "招手",
+          "row": 1,
+          "frames": 4,
+          "interval_ms": 130,
+          "loop": false
+        },
+        {
+          "id": "pet_head",
+          "name": "摸摸头",
+          "menu_label": "💗  摸摸头",
+          "say": [
+            "嘿嘿，好舒服～",
+            "再摸一下嘛～",
+            "最喜欢你啦～"
+          ],
+          "say_seconds": 3.0,
+          "hearts": 5,
+          "jump": 14
+        },
+        {
+          "id": "tease",
+          "name": "跳一下",
+          "menu_label": "🤸  跳一下",
+          "say": [
+            "哇！跳这么高！",
+            "看我飞起来啦！"
+          ],
+          "say_seconds": 3.0,
+          "hearts": 3,
+          "jump": 22
+        },
+        {
+          "id": "cheer",
+          "name": "欢呼",
+          "menu_label": "🎉  欢呼一下",
+          "row": 2,
+          "frames": 5,
+          "interval_ms": 120,
+          "loop": true,
+          "duration_ms": 3000,
+          "block_walk": true,
+          "say": [
+            "好耶！",
+            "太开心啦！"
+          ],
+          "say_seconds": 2.5,
+          "jump": 8
+        },
+        {
+          "id": "sad",
+          "name": "委屈",
+          "menu_label": "😢  委屈一下",
+          "row": 3,
+          "frames": 8,
+          "interval_ms": 180,
+          "loop": true,
+          "duration_ms": 3200,
+          "block_walk": true,
+          "say": [
+            "呜呜…",
+            "人家有点难过…"
+          ],
+          "say_seconds": 2.6
+        },
+        {
+          "id": "expect",
+          "name": "期待",
+          "menu_label": "🥺  期待一下",
+          "row": 4,
+          "frames": 6,
+          "interval_ms": 180,
+          "loop": true,
+          "duration_ms": 3000,
+          "block_walk": true,
+          "say": [
+            "嘿嘿，期待～",
+            "要一起玩吗？"
+          ],
+          "say_seconds": 2.5,
+          "hearts": 2
+        },
+        {
+          "id": "daze",
+          "name": "发呆",
+          "menu_label": "😶  发会儿呆",
+          "row": 5,
+          "frames": 6,
+          "interval_ms": 220,
+          "loop": true,
+          "duration_ms": 3000,
+          "block_walk": true,
+          "say": [
+            "…发呆中",
+            "我在想晚饭吃什么…"
+          ],
+          "say_seconds": 2.5
+        },
+        {
+          "id": "angry",
+          "name": "生气",
+          "menu_label": "😠  生个气",
+          "row": 6,
+          "frames": 6,
+          "interval_ms": 150,
+          "loop": true,
+          "duration_ms": 2800,
+          "block_walk": true,
+          "say": [
+            "哼！",
+            "不跟你玩了！"
+          ],
+          "say_seconds": 2.5,
+          "jump": 10
+        },
+        {
+          "id": "look",
+          "name": "东张西望",
+          "menu_label": "👀  东张西望",
+          "row": 7,
+          "frames": 8,
+          "interval_ms": 160,
+          "loop": true,
+          "duration_ms": 3200,
+          "block_walk": true,
+          "say": [
+            "这边看看…",
+            "那边看看…"
+          ],
+          "say_seconds": 2.5
+        },
+        {
+          "id": "curious",
+          "name": "好奇",
+          "menu_label": "🤔  好奇一下",
+          "row": 8,
+          "frames": 8,
+          "interval_ms": 160,
+          "loop": true,
+          "duration_ms": 3200,
+          "block_walk": true,
+          "say": [
+            "咦？",
+            "你在干什么呀？"
+          ],
+          "say_seconds": 2.5
+        }
+      ]
+    }
+  ]
+}

@@ -5,6 +5,7 @@
 
 ```
 {
+  "appearance": "deepseek",
   "walk": {
     "walk_speed": 5,
     "walk_time_ranges": [
@@ -20,6 +21,9 @@
 ```
 
 约定：
+
+- ``appearance``：当前桌宠外观 id（可在右键菜单「外观」中切换）；为空时使用
+  ``pet_actions.json`` 的默认外观。
 
 - ``walk.walk_time_ranges``：桌宠只在这些时间段内散步（``start``/``end`` 用 ``HH:MM``，
   支持跨零点，如 ``22:00`` ~ ``01:00``）；空列表表示不在时间表内散步。
@@ -87,6 +91,7 @@ DEFAULT_REMINDERS = [
 ]
 
 DEFAULT_PET_CONFIG = {
+    "appearance": "",
     "walk": {
         "walk_speed": DEFAULT_WALK_SPEED,
         "walk_time_ranges": DEFAULT_WALK_TIME_RANGES,
@@ -192,6 +197,7 @@ def _normalize_config(data: dict) -> dict:
     reminders_raw = data.get("reminders")
     reminders = _normalize_reminders(reminders_raw)
     return {
+        "appearance": _as_text(data.get("appearance")),
         "walk": _normalize_walk(walk_raw),
         "reminders": (
             copy.deepcopy(DEFAULT_REMINDERS) if reminders is None else reminders
