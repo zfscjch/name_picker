@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
-"""桌宠动作帧：待机、招手、睡觉、学习、敲鼓、举鱼。
+"""桌宠动作帧：按外观读取 client/pet_actions.json 里的动作定义并切片播放。
 
-素材来自 pics/All.webp，由 utils/build_pet_actions.py 打包成 client/pet_actions.png。
-每格 192×208，按行存放不同动作。
+每个外观的 ``pet_action`` 指向一张 8 列的动作表（每格 192×208）。动作表的
+行、帧数、帧间隔、菜单文字等全部来自 JSON，不再写死在代码里：
+
+- DeepSeek Chan 的动作表由 pics/All.webp 生成（client/pet_actions.png）；
+- 奶龙的动作表由 pics/nailong.webp 生成（client/pet_actions_nailong.png）。
 """
 import os
 import math
@@ -13,54 +16,74 @@ from PyQt5.QtGui import QPainter, QPixmap
 from PyQt5.QtWidgets import QWidget
 
 from ..config import ui_path
+from ..pet_appearance import find_action, get_current_appearance
 
 CELL_W, CELL_H = 192, 208
-SHEET_FILE = "pet_actions.png"
+DEFAULT_SHEET_FILE = "pet_actions.png"
 
-# 动作名 -> (行号, 帧数, 每帧毫秒)
-ACTION_LAYOUT = {
-    "idle":  (0, 7, 180),
-    "wave":  (1, 4, 130),
-    "sleep": (2, 6, 220),
-    "study": (3, 6, 180),
-    "drum":  (4, 6, 120),
-    "fish":  (5, 8, 150),
-}
-
-_sheet_cache = None
-_frames_cache = None
+_sheet_cache = {}
+_frames_cache = {}
 
 
-def load_action_sheet():
-    """加载动作总表；文件缺失时返回 None（调用方回退到 pet.png）。"""
-    global _sheet_cache
-    if _sheet_cache is not None:
-        return _sheet_cache or None
-
-    path = ui_path(SHEET_FILE)
+def load_action_sheet(appearance=None):
+    """加载某个外观的动作表；文件缺失时返回 None。"""
+    if appearance is None:
+        appearance = get_current_appearance()
+    if not appearance:
+        return None
+    filename = appearance.get("pet_action") or DEFAULT_SHEET_FILE
+    path = ui_path(filename)
+    if path in _sheet_cache:
+        return _sheet_cache[path] or None
     pixmap = QPixmap(path) if os.path.exists(path) else QPixmap()
-    _sheet_cache = pixmap if not pixmap.isNull() else False
-    return _sheet_cache or None
+    _sheet_cache[path] = pixmap if not pixmap.isNull() else False
+    return _sheet_cache[path] or None
 
 
-def load_action_frames() -> dict:
-    """把总表切成 {动作名: [QPixmap, ...]}，结果缓存。"""
-    global _frames_cache
-    if _frames_cache is not None:
-        return _frames_cache
+def load_action_frames(appearance=None) -> dict:
+    """按外观把动作表切成 {动作 id: [QPixmap, ...]}，结果缓存。"""
+    if appearance is None:
+        appearance = get_current_appearance()
+    if not appearance:
+        return {}
+    sheet = load_action_sheet(appearance)
+    if sheet is None:
+        return {}
 
-    sheet = load_action_sheet()
+    signature = (
+        appearance.get("pet_action") or DEFAULT_SHEET_FILE,
+        tuple(
+            (action.get("id"), action.get("row"), action.get("frames"))
+            for action in appearance.get("actions") or []
+        ),
+    )
+    cached = _frames_cache.get(signature)
+    if cached is not None:
+        return cached
+
     frames = {}
-    if sheet is not None:
-        for name, (row, count, _interval) in ACTION_LAYOUT.items():
-            items = []
-            for col in range(count):
-                items.append(
-                    sheet.copy(col * CELL_W, row * CELL_H, CELL_W, CELL_H)
-                )
-            frames[name] = items
-    _frames_cache = frames
+    for action in appearance.get("actions") or []:
+        row = action.get("row")
+        count = int(action.get("frames") or 0)
+        if row is None or count <= 0:
+            continue
+        row = int(row)
+        items = []
+        for col in range(count):
+            items.append(sheet.copy(col * CELL_W, row * CELL_H, CELL_W, CELL_H))
+        frames[action["id"]] = items
+    _frames_cache[signature] = frames
     return frames
+
+
+def action_intervals(appearance) -> dict:
+    """动作 id → 每帧毫秒数。"""
+    intervals = {}
+    for action in (appearance or {}).get("actions") or []:
+        action_id = action.get("id")
+        if action_id:
+            intervals[action_id] = max(10, int(action.get("interval_ms") or 150))
+    return intervals
 
 
 class ActionPlayer(QObject):
@@ -74,9 +97,10 @@ class ActionPlayer(QObject):
     frame_changed = pyqtSignal()
     finished = pyqtSignal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, frames=None, intervals=None):
         super().__init__(parent)
-        self._frames = load_action_frames()
+        self._frames = dict(frames or {})
+        self._intervals = dict(intervals or {})
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
         self.name = None
@@ -85,6 +109,12 @@ class ActionPlayer(QObject):
         self._hold_last = False
         self._holding = False
         self._until = 0.0
+
+    def set_frames(self, frames, intervals=None):
+        """切换外观时替换动作帧与帧间隔；当前播放的动作会被停掉。"""
+        self.stop()
+        self._frames = dict(frames or {})
+        self._intervals = dict(intervals or {})
 
     def has(self, name: str) -> bool:
         return bool(self._frames.get(name))
@@ -107,7 +137,7 @@ class ActionPlayer(QObject):
         self._hold_last = bool(hold_last)
         self._holding = False
         self._until = (time.monotonic() + duration_ms / 1000.0) if duration_ms else 0.0
-        self._timer.setInterval(ACTION_LAYOUT[name][2])
+        self._timer.setInterval(int(self._intervals.get(name, 150)))
         self._timer.start()
         self.frame_changed.emit()
         return True
@@ -174,8 +204,19 @@ class ActionFish(QWidget):
         self.setAttribute(Qt.WA_NoSystemBackground, True)
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
 
-        self._frames = load_action_frames().get(action) or []
-        self._fallback = QPixmap(ui_path("pet.png"))
+        appearance = get_current_appearance()
+        frames_map = load_action_frames(appearance) if appearance else {}
+        spec = find_action(appearance, action)
+        if spec and frames_map.get(action):
+            self._frames = frames_map.get(action) or []
+            interval = spec.get("interval_ms", 150)
+        else:
+            # 该外观没有睡觉动作时，退回待机帧（例如奶龙）
+            idle_spec = find_action(appearance, "idle")
+            self._frames = frames_map.get("idle") or []
+            interval = idle_spec.get("interval_ms", 180) if idle_spec else 180
+        static_name = (appearance or {}).get("static") or "pet.png"
+        self._fallback = QPixmap(ui_path(static_name))
         self._index = 0
         self._phase = 0.0
 
@@ -183,7 +224,7 @@ class ActionFish(QWidget):
         self.setFixedSize(int(size), frame_h)
 
         self._timer = QTimer(self)
-        self._timer.setInterval(ACTION_LAYOUT.get(action, (0, 0, 180))[2])
+        self._timer.setInterval(max(10, int(interval)))
         self._timer.timeout.connect(self._tick)
         if self._frames:
             self._timer.start()

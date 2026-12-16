@@ -19,11 +19,14 @@ from ..config import (
     PET_SIZE_RATIO, PET_SIZE_MIN, PET_SIZE_MAX, ui_path,
 )
 from ..pet_config import load_pet_config
+from ..pet_appearance import (
+    get_current_appearance, load_appearance_config, set_current_appearance,
+)
 from ..autostart import set_autostart, is_autostart_enabled, last_error
 from .speech_bubble import SpeechBubble
 from .pet_result import PetResultDialog
 from .pet_actions import (
-    ActionPlayer, CELL_H, CELL_W, load_action_frames,
+    ActionPlayer, CELL_H, CELL_W, action_intervals, load_action_frames,
 )
 
 # 行走动画的兜底节奏（pet_walk.svg 缺失时使用，与旧版 3×50ms 一帧一致）
@@ -50,13 +53,8 @@ CHATTER_LINES = [
     "坐久了记得起来走两步哦",
 ]
 HOVER_LINES = ["在呢～", "要抽人吗？", "找我玩吗？", "嗯？怎么啦"]
-PET_LINES = ["嘿嘿，好舒服～", "再摸一下嘛", "咕噜咕噜…", "最喜欢你啦～"]
-FEED_LINES = ["小鱼干！最喜欢了～", "吃饱啦，有力气走路了！", "嗷呜——谢谢投喂！"]
-TEASE_LINES = ["哇！跳这么高！", "看我表演一个鲤鱼跳龙门！"]
 DROP_LINES = ["放我下来啦～", "晕乎乎的…", "下次轻一点嘛"]
 WAKE_LINES = ["唔…我醒啦", "呼啊——睡得好香", "诶？要抽人了吗？"]
-STUDY_LINES = ["一起学习吧～", "翻开小本本，认真模式启动！"]
-DRUM_LINES = ["咚咚咚！给你来一段～", "听我敲一段小鼓！"]
 
 # 闲置多久后开始打瞌睡（秒）：安静模式更快犯困，活泼模式慢一点
 SLEEP_AFTER_SECONDS = 150
@@ -71,10 +69,11 @@ _SVG_NS = "http://www.w3.org/2000/svg"
 _XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
 
 
-def load_walk_animation():
-    """读取 pet_walk.svg 的行走序列图与节奏；失败时退回 pet_walk_*.png。
+def load_walk_animation(walk_cfg=None):
+    """读取某个外观的行走序列图（SVG 内嵌 60fps 补间）与节奏；失败时退回 PNG 帧。
 
-    返回 dict：
+    ``walk_cfg`` 来自 pet_actions.json 中外观的 ``walk`` 段；传 None 时沿用旧版
+    ``pet_walk.svg`` / ``pet_walk_*.png``。返回 dict：
       strip:      QPixmap | None  横向序列图（SVG 内嵌，60fps 已烘焙补间）
       frames:     list[QPixmap]   序列图缺失时的单帧列表（PNG 回退）
       count:      int             序列帧数
@@ -82,9 +81,21 @@ def load_walk_animation():
       frame_ms:   float           每帧毫秒
       bob_px / bob_count: float   步态起伏参数
     """
-    svg_path = ui_path("pet_walk.svg")
+    if isinstance(walk_cfg, dict):
+        svg_name = str(walk_cfg.get("svg") or "")
+        frame_names = list(walk_cfg.get("frames") or [])
+        frame_ms_default = float(walk_cfg.get("frame_ms") or WALK_FRAME_MS)
+        bob_px_default = float(walk_cfg.get("bob_px", WALK_BOB_PX))
+        bob_count_default = float(walk_cfg.get("bob_count", WALK_BOB_COUNT))
+    else:
+        svg_name = "pet_walk.svg"
+        frame_names = [f"pet_walk_{i}.png" for i in range(1, 9)]
+        frame_ms_default = float(WALK_FRAME_MS)
+        bob_px_default = float(WALK_BOB_PX)
+        bob_count_default = float(WALK_BOB_COUNT)
 
-    if os.path.exists(svg_path):
+    svg_path = ui_path(svg_name) if svg_name else ""
+    if svg_name and os.path.exists(svg_path):
         try:
             root = ET.parse(svg_path).getroot()
             for node in root.iter(f"{{{_SVG_NS}}}image"):
@@ -112,26 +123,28 @@ def load_walk_animation():
                     "count": count,
                     "frame_size": (frame_w, frame_h),
                     "frame_ms": max(5.0, float(root.get("data-frame-ms", 1000.0 / 60))),
-                    "bob_px": max(0.0, float(root.get("data-bob-px", WALK_BOB_PX))),
-                    "bob_count": max(0.0, float(root.get("data-bob-count", WALK_BOB_COUNT))),
+                    "bob_px": max(0.0, float(root.get("data-bob-px", bob_px_default))),
+                    "bob_count": max(0.0, float(root.get("data-bob-count", bob_count_default))),
                 }
         except Exception:
             pass
 
     frames = []
-    for i in range(1, 9):
-        path = ui_path(f"pet_walk_{i}.png")
+    for name in frame_names:
+        path = ui_path(str(name))
         if os.path.exists(path):
-            frames.append(QPixmap(path))
+            pixmap = QPixmap(path)
+            if not pixmap.isNull():
+                frames.append(pixmap)
 
     return {
         "strip": None,
         "frames": frames,
         "count": len(frames),
         "frame_size": (frames[0].width(), frames[0].height()) if frames else (0, 0),
-        "frame_ms": float(WALK_FRAME_MS),
-        "bob_px": WALK_BOB_PX,
-        "bob_count": WALK_BOB_COUNT,
+        "frame_ms": frame_ms_default,
+        "bob_px": bob_px_default,
+        "bob_count": bob_count_default,
     }
 
 
@@ -149,27 +162,33 @@ class FishPet(QWidget):
         self.setFixedSize(pet_size, pet_size)
         self.setToolTip("左键抽人｜中键摸摸头｜右键菜单")
 
-        # 1. 默认静止图片
-        self.pixmap = QPixmap(ui_path("pet.png"))
+        # 1. 外观与动作配置（pet_actions.json）：当前外观、动作表、行走素材
+        self._appearance_config = load_appearance_config()
+        self._appearance = None
+        self._action_specs = {}
+        self._action_frames = {}
+        self.pixmap = QPixmap()
 
-        # 2. 行走动画：优先读 pet_walk.svg（60fps 序列图 + 节奏），失败退回 8 张 PNG
-        walk = load_walk_animation()
-        self._walk_strip = walk["strip"]
-        self._walk_frames = walk["frames"]
-        self._walk_frame_count = walk["count"]
-        self._walk_frame_size = walk["frame_size"]
-        self._walk_frame_ms = float(walk["frame_ms"])
-        self._bob_px = float(walk["bob_px"])
-        self._bob_count = float(walk["bob_count"])
-        if self._walk_frame_size[0] <= 0 or self._walk_frame_size[1] <= 0:
-            # 行走素材缺失时也要保证动作帧有地方画
-            self._walk_frame_size = (CELL_W, CELL_H)
+        # 行走参数先给默认值，随后由 _apply_appearance 按外观覆盖
+        self._walk_strip = None
+        self._walk_frames = []
+        self._walk_frame_count = 0
+        self._walk_frame_size = (CELL_W, CELL_H)
+        self._walk_frame_ms = float(WALK_FRAME_MS)
+        self._bob_px = float(WALK_BOB_PX)
+        self._bob_count = float(WALK_BOB_COUNT)
 
-        # 2.5 动作帧（All.webp 拆包）：待机 / 招手 / 睡觉 / 学习 / 敲鼓 / 举鱼
-        self._action_frames = load_action_frames()
         self._actions = ActionPlayer(self)
         self._actions.frame_changed.connect(self.update)
         self._actions.finished.connect(self._on_action_finished)
+
+        appearance = get_current_appearance(self._appearance_config)
+        if appearance is not None:
+            self._apply_appearance(appearance)
+        else:
+            # 配置缺失时退回旧版素材，至少保证程序能启动
+            self.pixmap = QPixmap(ui_path("pet.png"))
+            self._set_walk_animation(load_walk_animation())
         self._sleeping = False
         self._last_interaction = time.monotonic()
 
@@ -252,6 +271,83 @@ class FishPet(QWidget):
         QTimer.singleShot(2000, self._check_reminders)
         QTimer.singleShot(3000, self._check_walk_schedule)
 
+    # ---------- 外观与动作配置 ----------
+    def _set_walk_animation(self, walk):
+        self._walk_strip = walk["strip"]
+        self._walk_frames = walk["frames"]
+        self._walk_frame_count = walk["count"]
+        self._walk_frame_size = walk["frame_size"]
+        self._walk_frame_ms = float(walk["frame_ms"])
+        self._bob_px = float(walk["bob_px"])
+        self._bob_count = float(walk["bob_count"])
+        if self._walk_frame_size[0] <= 0 or self._walk_frame_size[1] <= 0:
+            # 行走素材缺失时也要保证动作帧有地方画
+            self._walk_frame_size = (CELL_W, CELL_H)
+
+    def _apply_appearance(self, appearance):
+        """应用一个外观：静态图、行走动画、动作表与动作参数全部来自 pet_actions.json。"""
+        appearance = appearance or {}
+        self._appearance = appearance
+        self._action_specs = {
+            action["id"]: action
+            for action in appearance.get("actions") or []
+            if action.get("id")
+        }
+        static_name = str(appearance.get("static") or "pet.png")
+        self.pixmap = QPixmap(ui_path(static_name))
+        self._set_walk_animation(load_walk_animation(appearance.get("walk")))
+        self._action_frames = load_action_frames(appearance)
+        self._actions.set_frames(
+            self._action_frames, action_intervals(appearance),
+        )
+        self._walk_frame_pos = 0.0
+        self.update()
+
+    def _current_action_spec(self) -> dict:
+        """当前正在播放的动作在 JSON 中的定义。"""
+        name = self._actions.name
+        if not name:
+            return {}
+        return self._action_specs.get(name, {})
+
+    def _reload_appearance_config(self):
+        """右键菜单打开前重新读一次 pet_actions.json，改 JSON 后无需重启即可生效。"""
+        config = load_appearance_config()
+        appearance = get_current_appearance(config)
+        if (
+            config == self._appearance_config
+            and (appearance or {}).get("id") == (self._appearance or {}).get("id")
+        ):
+            return
+        self._appearance_config = config
+        if appearance is not None:
+            self._actions.stop()
+            self._apply_appearance(appearance)
+        self.update()
+
+    def _switch_appearance(self, appearance_id):
+        """右键菜单「外观」切换：重新加载素材并把选择写进 pet_config.json。"""
+        appearance_id = str(appearance_id or "")
+        if not appearance_id or appearance_id == (self._appearance or {}).get("id"):
+            return
+        self._appearance_config = load_appearance_config()
+        appearance = None
+        for item in self._appearance_config.get("appearances") or []:
+            if item.get("id") == appearance_id:
+                appearance = item
+                break
+        if appearance is None:
+            return
+        self._wake_up(say=False)
+        self._actions.stop()
+        self._stop_walking()
+        self._touch()
+        self._apply_appearance(appearance)
+        set_current_appearance(appearance_id)
+        self._pause_until = time.monotonic() + 0.4
+        self._check_walk_schedule()
+        self._say(f"现在是{appearance.get('name') or appearance_id}啦～", 2.5)
+
     # ---------- 行走：时间表与模式 ----------
     def _load_walk_config(self):
         """读取 pet_config.json 的 walk 段，返回时间范围列表。
@@ -274,8 +370,8 @@ class FishPet(QWidget):
             return False
         if self._walk_mode == WALK_MODE_STILL:
             return False
-        # 用户主动开了学习模式，就让它安静学会儿，别按时间表拉去散步
-        if self._actions.name == "study":
+        # 动作要求暂停走动（如「陪我学习」）时，别按时间表拉去散步
+        if self._current_action_spec().get("pause_walk"):
             return False
         # 跟着鼠标是用户明确打开的模式，不受走动时间表限制
         if self._walk_mode == WALK_MODE_FOLLOW:
@@ -471,7 +567,7 @@ class FishPet(QWidget):
             self._is_moving = False
             return
         if self._action_blocking():
-            # 睡觉 / 学习 / 敲鼓 / 举鱼时先不走路
+            # 动作（如睡觉 / 学习 / 敲鼓 / 举鱼）要求暂停走动时先不走路
             self._is_moving = False
             return
 
@@ -511,14 +607,14 @@ class FishPet(QWidget):
             return
         self._say(random.choice(CHATTER_LINES), 4.0)
 
-    # ---------- 动作：招手 / 睡觉 / 学习 / 敲鼓 / 举鱼 ----------
+    # ---------- 动作（全部由 pet_actions.json 驱动） ----------
     def _touch(self):
         """记录最近一次互动时间，用于判断要不要打瞌睡。"""
         self._last_interaction = time.monotonic()
 
     def _action_blocking(self) -> bool:
-        """这些动作播放时先别走路，否则会一边学习一边平移。"""
-        return self._actions.name in ("sleep", "study", "drum", "fish")
+        """当前动作要求暂停走动时返回 True（由 JSON 的 block_walk 控制）。"""
+        return bool(self._current_action_spec().get("block_walk"))
 
     def _on_action_finished(self):
         self._pause_until = time.monotonic() + 0.4
@@ -530,6 +626,8 @@ class FishPet(QWidget):
         if self._dragging or self._result_dialog is not None or self._is_walking:
             return
         if self._actions.name:
+            return
+        if not self._actions.has("sleep"):
             return
         threshold = CALM_SLEEP_AFTER_SECONDS if self._calm else SLEEP_AFTER_SECONDS
         if time.monotonic() - self._last_interaction < threshold:
@@ -547,55 +645,57 @@ class FishPet(QWidget):
         if say:
             self._say(random.choice(WAKE_LINES), 2.5)
 
-    def _play_drum(self):
-        if not self._interaction_enabled:
-            return
-        self._wake_up(say=False)
-        self._touch()
-        if self._actions.play("drum", loop=True, duration_ms=3500):
-            self._say(random.choice(DRUM_LINES), 2.6)
+    def _run_action_by_id(self, action_id):
+        spec = self._action_specs.get(str(action_id or ""))
+        if spec is not None:
+            self._run_action(spec)
 
-    def _toggle_study(self):
-        if not self._interaction_enabled:
+    def _run_action(self, spec):
+        """执行 pet_actions.json 中定义的一个动作（右键菜单动作的统一入口）。"""
+        if not self._interaction_enabled or not isinstance(spec, dict):
             return
+        action_id = str(spec.get("id") or "")
         self._touch()
-        if self._actions.name == "study":
+
+        # 开关型动作：再点一次就结束
+        if spec.get("toggle") and action_id and self._actions.name == action_id:
             self._actions.stop()
-            self._say("学习结束，休息一下～", 2.5)
-            self._check_walk_schedule()
+            stop_lines = spec.get("stop_say") or []
+            if stop_lines:
+                self._say(
+                    random.choice(stop_lines),
+                    float(spec.get("stop_say_seconds", 2.5)),
+                )
+            if spec.get("pause_walk"):
+                self._check_walk_schedule()
             return
+
         self._wake_up(say=False)
-        if self._actions.play("study", loop=True):
-            self._say(random.choice(STUDY_LINES), 3.0)
+        lines = spec.get("say") or []
+        if lines:
+            self._say(random.choice(lines), float(spec.get("say_seconds", 3.0)))
+
+        if spec.get("row") is not None and int(spec.get("frames") or 0) > 0:
+            self._actions.play(
+                action_id,
+                loop=bool(spec.get("loop")),
+                duration_ms=int(spec.get("duration_ms") or 0),
+                hold_last=bool(spec.get("hold_last")),
+            )
+
+        hearts = int(spec.get("hearts") or 0)
+        if hearts > 0:
+            self._spawn_hearts(hearts)
+        jump_peak = float(spec.get("jump") or 0.0)
+        if jump_peak > 0:
+            self.jump(jump_peak)
+        boost_seconds = float(spec.get("walk_boost_seconds") or 0.0)
+        if boost_seconds > 0:
+            self._walk_boost_until = time.monotonic() + boost_seconds
 
     def _pet_head(self):
-        if not self._interaction_enabled:
-            return
-        self._wake_up(say=False)
-        self._touch()
-        self._say(random.choice(PET_LINES), 3.0)
-        self._spawn_hearts(5)
-        self.jump(14)
-
-    def _feed_pet(self):
-        if not self._interaction_enabled:
-            return
-        self._wake_up(say=False)
-        self._touch()
-        self._say(random.choice(FEED_LINES), 3.5)
-        self._spawn_hearts(8)
-        self._walk_boost_until = time.monotonic() + 45.0
-        self._actions.play("fish", loop=True, duration_ms=3200)
-        self.jump(10)
-
-    def _tease_pet(self):
-        if not self._interaction_enabled:
-            return
-        self._wake_up(say=False)
-        self._touch()
-        self._say(random.choice(TEASE_LINES), 3.0)
-        self._spawn_hearts(3)
-        self.jump(22)
+        """中键 / 菜单的「摸摸头」：按当前外观 JSON 里的 pet_head 动作执行。"""
+        self._run_action_by_id("pet_head")
 
     def _set_chatter(self, enabled):
         self._chatter_enabled = bool(enabled)
@@ -619,7 +719,7 @@ class FishPet(QWidget):
     def _set_walk_mode(self, mode):
         self._wake_up(say=False)
         self._touch()
-        if mode != WALK_MODE_STILL and self._actions.name == "study":
+        if mode != WALK_MODE_STILL and self._current_action_spec().get("pause_walk"):
             self._actions.stop()
         self._walk_mode = mode
         self._follow_resting = False
@@ -638,7 +738,7 @@ class FishPet(QWidget):
     def _walk_now(self):
         self._wake_up(say=False)
         self._touch()
-        if self._actions.name == "study":
+        if self._current_action_spec().get("pause_walk"):
             self._actions.stop()
         if self._walk_mode == WALK_MODE_STILL:
             self._walk_mode = WALK_MODE_ROAM
@@ -871,7 +971,7 @@ class FishPet(QWidget):
         self._paint_walk_frame(painter, int(self._walk_frame_pos), offset)
 
     def _draw_action_frame(self, painter, frame, offset):
-        """画 All.webp 拆出来的动作帧（招手/睡觉/学习/敲鼓/举鱼）。"""
+        """画当前外观动作表（pet_actions.json 中定义的第 row 行）里的动作帧。"""
         if frame is None or frame.isNull():
             return
         target = self._walk_target_rect(offset)
@@ -917,7 +1017,7 @@ class FishPet(QWidget):
         offset = self._jump_offset()
         action_frame = self._actions.current()
         if self._actions.name and action_frame is not None:
-            # 睡觉 / 学习 / 敲鼓 / 举鱼 / 招手：优先显示动作帧
+            # 有动作正在播放时优先显示动作帧（睡觉 / 学习 / 敲鼓 / 举鱼 / 招手 / 奶龙动作等）
             if self._actions.name == "sleep":
                 offset += int(math.sin(self._phase) * (1 if self._calm else 2))  # 睡着后轻轻呼吸
             self._draw_action_frame(painter, action_frame, offset)
@@ -1033,6 +1133,7 @@ class FishPet(QWidget):
         menu.deleteLater()
 
     def _build_context_menu(self):
+        self._reload_appearance_config()
         menu = QMenu()
         enabled = self._interaction_enabled
 
@@ -1043,24 +1144,21 @@ class FishPet(QWidget):
 
         menu.addSeparator()
 
-        for text, handler in (
-            ("💗  摸摸头", self._pet_head),
-            ("🐟  喂小鱼干", self._feed_pet),
-            ("🤸  跳一下", self._tease_pet),
-            ("🥁  敲一段", self._play_drum),
-        ):
-            act = QAction(text, menu)
+        # 动作菜单项全部来自 pet_actions.json 中当前外观的 actions（带 menu_label 的项）
+        for spec in (self._appearance or {}).get("actions") or []:
+            label = str(spec.get("menu_label") or "").strip()
+            if not label:
+                continue
+            if (
+                spec.get("toggle")
+                and self._actions.name == spec.get("id")
+                and spec.get("menu_active_label")
+            ):
+                label = str(spec.get("menu_active_label"))
+            act = QAction(label, menu)
             act.setEnabled(enabled)
-            act.triggered.connect(handler)
+            act.triggered.connect(lambda _checked=False, s=spec: self._run_action(s))
             menu.addAction(act)
-
-        study_active = self._actions.name == "study"
-        act_study = QAction(
-            "📚  结束学习" if study_active else "📚  陪我学习", menu
-        )
-        act_study.setEnabled(enabled)
-        act_study.triggered.connect(self._toggle_study)
-        menu.addAction(act_study)
 
         menu.addSeparator()
 
@@ -1099,6 +1197,24 @@ class FishPet(QWidget):
         act_calm.setEnabled(enabled)
         act_calm.toggled.connect(self._set_calm)
         menu.addAction(act_calm)
+
+        # 外观切换（外观列表来自 pet_actions.json）
+        appearances = (self._appearance_config or {}).get("appearances") or []
+        if appearances:
+            appearance_menu = menu.addMenu("🎭  外观")
+            appearance_group = QActionGroup(menu)
+            appearance_group.setExclusive(True)
+            current_appearance_id = (self._appearance or {}).get("id")
+            for appearance in appearances:
+                appearance_id = appearance.get("id")
+                act = QAction(str(appearance.get("name") or appearance_id), menu)
+                act.setCheckable(True)
+                act.setChecked(appearance_id == current_appearance_id)
+                act.triggered.connect(
+                    lambda _checked=False, a=appearance_id: self._switch_appearance(a)
+                )
+                appearance_group.addAction(act)
+                appearance_menu.addAction(act)
 
         menu.addSeparator()
 
