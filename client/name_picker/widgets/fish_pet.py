@@ -3,10 +3,8 @@
 import os
 import math
 import time
-import base64
 import random
 import datetime
-import xml.etree.ElementTree as ET
 from datetime import datetime as dt  # 用于 dt.now()
 
 from PyQt5.QtCore import Qt, QTimer, QPoint, QPointF, QRect, QElapsedTimer
@@ -27,9 +25,10 @@ from .speech_bubble import SpeechBubble
 from .pet_result import PetResultDialog
 from .pet_actions import (
     ActionPlayer, CELL_H, CELL_W, action_intervals, load_action_frames,
+    load_action_sheet,
 )
 
-# 行走动画的兜底节奏（pet_walk.svg 缺失时使用，与旧版 3×50ms 一帧一致）
+# 行走动画的默认节奏（pet_actions.json 的 walk 段未指定时使用）
 WALK_FRAME_MS = 150
 WALK_BOB_PX = 4.0
 WALK_BOB_COUNT = 2.0
@@ -65,87 +64,71 @@ CALM_SPEED_FACTOR = 0.65
 CALM_IDLE_FRAME_SECONDS = 2.4
 ACTIVE_IDLE_FRAME_SECONDS = 0.6
 
-_SVG_NS = "http://www.w3.org/2000/svg"
-_XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
 
+def load_walk_animation(appearance=None):
+    """从外观 ``pet_action`` 指向的动作表按行切出行走帧。
 
-def load_walk_animation(walk_cfg=None):
-    """读取某个外观的行走序列图（SVG 内嵌 60fps 补间）与节奏；失败时退回 PNG 帧。
-
-    ``walk_cfg`` 来自 pet_actions.json 中外观的 ``walk`` 段；传 None 时沿用旧版
-    ``pet_walk.svg`` / ``pet_walk_*.png``。返回 dict：
-      strip:      QPixmap | None  横向序列图（SVG 内嵌，60fps 已烘焙补间）
-      frames:     list[QPixmap]   序列图缺失时的单帧列表（PNG 回退）
-      count:      int             序列帧数
+    ``appearance["walk"]`` 来自 pet_actions.json：``row`` 是朝左的行走行，
+    ``right_row`` 可选（朝右的行走行，省略时把朝左的帧水平镜像），``frames``
+    是取该行前多少列。返回 dict：
+      frames / right_frames: list[QPixmap]
+      count:      int             朝左行走的帧数
       frame_size: (w, h)          单帧尺寸
-      frame_ms:   float           每帧毫秒
-      bob_px / bob_count: float   步态起伏参数
+      frame_ms / bob_px / bob_count: 步态节奏与起伏参数
     """
-    if isinstance(walk_cfg, dict):
-        svg_name = str(walk_cfg.get("svg") or "")
-        frame_names = list(walk_cfg.get("frames") or [])
-        frame_ms_default = float(walk_cfg.get("frame_ms") or WALK_FRAME_MS)
-        bob_px_default = float(walk_cfg.get("bob_px", WALK_BOB_PX))
-        bob_count_default = float(walk_cfg.get("bob_count", WALK_BOB_COUNT))
-    else:
-        svg_name = "pet_walk.svg"
-        frame_names = [f"pet_walk_{i}.png" for i in range(1, 9)]
-        frame_ms_default = float(WALK_FRAME_MS)
-        bob_px_default = float(WALK_BOB_PX)
-        bob_count_default = float(WALK_BOB_COUNT)
-
-    svg_path = ui_path(svg_name) if svg_name else ""
-    if svg_name and os.path.exists(svg_path):
-        try:
-            root = ET.parse(svg_path).getroot()
-            for node in root.iter(f"{{{_SVG_NS}}}image"):
-                href = node.get(_XLINK_HREF) or node.get("href") or ""
-                head, _, payload = href.partition(",")
-                if not head.startswith("data:image/png;base64") or not payload:
-                    continue
-                strip = QPixmap()
-                if not strip.loadFromData(base64.b64decode(payload), "PNG"):
-                    continue
-
-                count = int(float(root.get("data-frames", 1)))
-                frame_w = int(float(root.get("data-frame-width", 0))) or (
-                    strip.width() // max(1, count)
-                )
-                frame_h = int(float(root.get("data-frame-height", 0))) or strip.height()
-                if count <= 0 or frame_w <= 0 or frame_h <= 0:
-                    continue
-                if strip.width() < count * frame_w or strip.height() < frame_h:
-                    continue
-
-                return {
-                    "strip": strip,
-                    "frames": [],
-                    "count": count,
-                    "frame_size": (frame_w, frame_h),
-                    "frame_ms": max(5.0, float(root.get("data-frame-ms", 1000.0 / 60))),
-                    "bob_px": max(0.0, float(root.get("data-bob-px", bob_px_default))),
-                    "bob_count": max(0.0, float(root.get("data-bob-count", bob_count_default))),
-                }
-        except Exception:
-            pass
-
-    frames = []
-    for name in frame_names:
-        path = ui_path(str(name))
-        if os.path.exists(path):
-            pixmap = QPixmap(path)
-            if not pixmap.isNull():
-                frames.append(pixmap)
-
-    return {
-        "strip": None,
-        "frames": frames,
-        "count": len(frames),
-        "frame_size": (frames[0].width(), frames[0].height()) if frames else (0, 0),
-        "frame_ms": frame_ms_default,
-        "bob_px": bob_px_default,
-        "bob_count": bob_count_default,
+    appearance = appearance or {}
+    walk_cfg = appearance.get("walk") or {}
+    try:
+        row = int(walk_cfg.get("row"))
+    except (TypeError, ValueError):
+        row = None
+    try:
+        count = max(0, int(walk_cfg.get("frames") or 0))
+    except (TypeError, ValueError):
+        count = 0
+    result = {
+        "frames": [],
+        "right_frames": [],
+        "count": 0,
+        "frame_size": (0, 0),
+        "frame_ms": max(5.0, float(walk_cfg.get("frame_ms") or WALK_FRAME_MS)),
+        "bob_px": max(0.0, float(walk_cfg.get("bob_px", WALK_BOB_PX))),
+        "bob_count": max(0.0, float(walk_cfg.get("bob_count", WALK_BOB_COUNT))),
     }
+    sheet = load_action_sheet(appearance) if row is not None and count > 0 else None
+    if sheet is None:
+        return result
+
+    def slice_row(row_index):
+        row_index = int(row_index)
+        top = row_index * CELL_H
+        if row_index < 0 or top + CELL_H > sheet.height():
+            return []
+        frames = []
+        for col in range(count):
+            left = col * CELL_W
+            if left + CELL_W > sheet.width():
+                break
+            frame = sheet.copy(left, top, CELL_W, CELL_H)
+            if not frame.isNull():
+                frames.append(frame)
+        return frames
+
+    frames = slice_row(row)
+    if not frames:
+        return result
+    try:
+        right_row = int(walk_cfg.get("right_row"))
+    except (TypeError, ValueError):
+        right_row = None
+    right_frames = slice_row(right_row) if right_row is not None else []
+    result.update({
+        "frames": frames,
+        "right_frames": right_frames,
+        "count": len(frames),
+        "frame_size": (frames[0].width(), frames[0].height()),
+    })
+    return result
 
 
 class FishPet(QWidget):
@@ -170,8 +153,8 @@ class FishPet(QWidget):
         self.pixmap = QPixmap()
 
         # 行走参数先给默认值，随后由 _apply_appearance 按外观覆盖
-        self._walk_strip = None
         self._walk_frames = []
+        self._walk_right_frames = []
         self._walk_frame_count = 0
         self._walk_frame_size = (CELL_W, CELL_H)
         self._walk_frame_ms = float(WALK_FRAME_MS)
@@ -273,8 +256,8 @@ class FishPet(QWidget):
 
     # ---------- 外观与动作配置 ----------
     def _set_walk_animation(self, walk):
-        self._walk_strip = walk["strip"]
         self._walk_frames = walk["frames"]
+        self._walk_right_frames = walk["right_frames"]
         self._walk_frame_count = walk["count"]
         self._walk_frame_size = walk["frame_size"]
         self._walk_frame_ms = float(walk["frame_ms"])
@@ -295,7 +278,7 @@ class FishPet(QWidget):
         }
         static_name = str(appearance.get("static") or "pet.png")
         self.pixmap = QPixmap(ui_path(static_name))
-        self._set_walk_animation(load_walk_animation(appearance.get("walk")))
+        self._set_walk_animation(load_walk_animation(appearance))
         self._action_frames = load_action_frames(appearance)
         self._actions.set_frames(
             self._action_frames, action_intervals(appearance),
@@ -947,21 +930,22 @@ class FishPet(QWidget):
         if self._walk_frame_count <= 0:
             return
         index %= self._walk_frame_count
+        frames = self._walk_frames
+        mirror = self._facing > 0
+        if mirror and self._walk_right_frames:
+            # 新宠物自带朝右的行走行，直接用原画，不再镜像
+            frames = self._walk_right_frames
+            mirror = False
         target = self._walk_target_rect(offset)
 
         painter.save()
-        if self._facing > 0:  # 向右走时水平镜像
+        if mirror:  # 只有朝左的行走行时，向右走才水平镜像
             painter.translate(self.width(), 0)
             painter.scale(-1, 1)
 
-        if self._walk_strip is not None and not self._walk_strip.isNull():
-            frame_w, frame_h = self._walk_frame_size
-            source = QRect(index * frame_w, 0, frame_w, frame_h)
-            painter.drawPixmap(target, self._walk_strip, source)
-        elif self._walk_frames:
-            pixmap = self._walk_frames[index % len(self._walk_frames)]
-            if not pixmap.isNull():
-                painter.drawPixmap(target, pixmap, pixmap.rect())
+        pixmap = frames[index % len(frames)]
+        if not pixmap.isNull():
+            painter.drawPixmap(target, pixmap, pixmap.rect())
         painter.restore()
 
     def _paint_walking(self, painter, offset):
@@ -1017,7 +1001,7 @@ class FishPet(QWidget):
         offset = self._jump_offset()
         action_frame = self._actions.current()
         if self._actions.name and action_frame is not None:
-            # 有动作正在播放时优先显示动作帧（睡觉 / 学习 / 敲鼓 / 举鱼 / 招手 / 奶龙动作等）
+            # 有动作正在播放时优先显示动作帧（睡觉 / 学习 / 敲鼓 / 举鱼 / 招手等）
             if self._actions.name == "sleep":
                 offset += int(math.sin(self._phase) * (1 if self._calm else 2))  # 睡着后轻轻呼吸
             self._draw_action_frame(painter, action_frame, offset)

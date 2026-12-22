@@ -9,7 +9,8 @@ Name Picker 是一款用 Python 编写的轻量级桌面工具，专为课堂互
 ## ✨ 功能特性
 
 - **随机点名** — 一键从名单中随机抽取，公平公正。
-- **宠物动画** — 8 帧宠物行走动画（`pet_walk_*.png`），合成为带 60fps 交叉补间的 `pet_walk.svg`，走动更连贯。
+- **宠物动画** — 走路与待机、互动动作共用一张 8 列动作表（`pet_actions.png` 等），不再单独携带 `pet_walk_*.svg` / PNG 走路素材；自带左右行走行的宠物会按朝向直接选用对应行。
+- **多套桌宠外观** — 内置 **DeepSeek Chan** 与 **ChatGPT / Claude / Gemini / Kimi Q 版** 共五套外观，外观与各自动作（敲鼓、陪我学习、喂小鱼干、检查作业……）都定义在 `client/pet_actions.json` 中，右键菜单「🎭 外观」可随时切换；右键菜单中的动作项直接来自 JSON 里当前外观的 `menu_label`。四个 Q 版素材来自 llm-pet（作者 ZipZipPipe），仅限非商业使用，详见 `client/NOTICE-llm-pet.md`。
 - **宠物互动** — 左键抽名、中键摸头；右键可喂小鱼干、敲小鼓、切换「自由散步 / 跟着鼠标 / 原地待机」。宠物空闲时会看向鼠标、悬停会招手打招呼、偶尔自言自语，闲着发呆还会打瞌睡，也能让它坐下来陪你学习；防拖堂全屏页里也有一条睡觉的大肥鱼。默认开启「🌙 安静模式」：走得更慢、待机动作更缓、更少说话，右键可切回活泼模式。
 - **插件系统** — 通过 `plugins.py` 支持功能扩展；内置插件管理界面（`plugin_window.ui` + `plugin_window.py`），可启用/禁用、重载、编辑插件并查看加载错误。
 - **公平抽取历史** — 自动记录每位同学的累计抽取次数，并通过 `history_counts` 传给插件，供 `secRandom.py` 模拟 SecRandom 的动态权重；可在插件管理中一键清空。
@@ -29,7 +30,7 @@ Name Picker 是一款用 Python 编写的轻量级桌面工具，专为课堂互
 |------|------|
 | 语言 | Python 3 |
 | GUI 框架 | PyQt5（基于 `.ui` 文件构建界面） |
-| 动画资源 | PNG 序列帧 + SVG 动画（`pet_walk.svg`，60fps 交叉补间） |
+| 动画资源 | 动作表 PNG / WebP（8 列，每格 192×208，行走与动作同表） |
 | 插件机制 | 自定义 `plugins.py` 模块 |
 
 ---
@@ -64,7 +65,8 @@ python -m name_picker
 
 | 文件 | 作用 | 缺失时 |
 |------|------|--------|
-| `client/pet_config.json` | 桌宠行走时间表 + 气泡提醒 | 自动生成默认配置；若存在旧版 `pet_walk.json` / `pet_reminders.json`，会先合并迁移 |
+| `client/pet_config.json` | 桌宠当前外观 + 行走时间表 + 气泡提醒 | 自动生成默认配置；若存在旧版 `pet_walk.json` / `pet_reminders.json`，会先合并迁移 |
+| `client/pet_actions.json` | 桌宠外观与动作定义（每个外观的动作表、动作行/帧数/帧间隔、右键菜单文字、台词等） | 随程序发布；缺失时桌宠退回静态图且没有动作项 |
 | `client/dismiss_config.json` | 防拖堂开关、下课时间、演示进程、下课行为（保持安静页 / 模拟蓝屏 / 模拟进程异常）、延迟分钟数、启用防拖堂的学科与是否结束演示进程 | 自动生成默认配置 |
 | `client/subject_schedule.json` | 按学科防拖堂用的课程表，格式 `{"学科": [{"weekday": "Mon", "time": "HH:MM-HH:MM"}, ...]}` | 视为空课程表；在设置对话框中填写后生成 |
 | `client/plugins_config.json` | 插件启用/禁用状态 | 不存在时默认全部启用；在插件管理界面修改后自动生成 |
@@ -73,6 +75,7 @@ python -m name_picker
 
 ```json
 {
+  "appearance": "deepseek",
   "walk": {
     "walk_speed": 5,
     "walk_time_ranges": [{"start": "07:55", "end": "08:00"}]
@@ -84,11 +87,42 @@ python -m name_picker
 }
 ```
 
+- `appearance`：当前桌宠外观的 `id`（对应 `pet_actions.json` 里的外观）；留空或无效时使用 JSON 的 `default`。
 - `walk.walk_time_ranges`：桌宠只在这些时间段内散步，`start` / `end` 为 `HH:MM`，支持跨零点（如 `22:00` ~ `01:00`）；空列表表示不按时间表散步。
 - `walk.walk_speed`：每 50ms 移动的像素数（最小 1）。
 - `reminders`：区间式用 `start` + `end`，定点式用 `time`；`duration` 为气泡显示秒数。
 - 以上配置文件都属于本机配置（已加入 `.gitignore`），由程序自动维护，删掉后会重新生成（课程表除外，删掉后需重新填写）。
 - 打包后的程序把配置放在程序目录下（PyInstaller 6 的 `_internal` 子目录），升级时会保留用户配置。
+
+`pet_actions.json`（外观与动作定义，随程序一起发布，可直接编辑）示例：
+
+```json
+{
+  "default": "deepseek",
+  "appearances": [
+    {
+      "id": "deepseek",
+      "name": "DeepSeek Chan",
+      "pet_action": "pet_actions.png",
+      "static": "pet.png",
+      "walk": {"row": 6, "frames": 8, "frame_ms": 150, "bob_px": 4, "bob_count": 2},
+      "actions": [
+        {"id": "idle", "row": 0, "frames": 7, "interval_ms": 180, "loop": true},
+        {
+          "id": "drum", "name": "敲鼓", "menu_label": "🥁  敲一段",
+          "row": 4, "frames": 6, "interval_ms": 120,
+          "loop": true, "duration_ms": 3500, "block_walk": true,
+          "say": ["咚咚咚！给你来一段～"]
+        }
+      ]
+    }
+  ]
+}
+```
+
+- `pet_action`：动作表图片（8 列，每格 192×208，`row` 指定第几行）。`walk.row` 指定朝左的行走行，`walk.right_row` 可选（朝右的行走行，省略时把 `walk.row` 水平镜像），`walk.frames` 是取该行前多少列；走路帧不再依赖 SVG。
+- 带 `menu_label` 的动作会按 JSON 顺序出现在右键菜单里；`toggle: true` 表示开关型动作（如「陪我学习」，`menu_active_label` 是选中后的文字）。
+- `block_walk` / `pause_walk` / `say` / `stop_say` / `hearts` / `jump` / `walk_boost_seconds` 等字段控制动作播放时的行为，详见 `client/name_picker/pet_appearance.py` 顶部说明。
 
 `subject_schedule.json`（按学科防拖堂用）结构示例：
 
@@ -152,6 +186,7 @@ name_picker/
 │   │   ├── dismiss.py           # 窗口关闭/隐藏处理
 │   │   ├── log.py               # 统一日志（轮转文件 + 未捕获异常钩子）
 │   │   ├── main_window.py       # 主窗口逻辑
+│   │   ├── pet_appearance.py    # 桌宠外观与动作定义（pet_actions.json 读写 / 当前外观）
 │   │   ├── pet_config.py        # 桌宠配置（pet_config.json 读写 / 旧文件迁移）
 │   │   ├── plugins.py           # 插件系统
 │   │   ├── settings_dialog.py   # 设置对话框（含按学科防拖堂）
@@ -162,17 +197,18 @@ name_picker/
 │   ├── dismiss_config.json      # 防拖堂配置（缺失时自动生成）
 │   ├── main_window.ui           # Qt Designer 界面文件（主窗口）
 │   ├── name_picker.py           # 客户端启动脚本
-│   ├── pet.png                  # 宠物静态图
-│   ├── pet_actions.png          # 互动动作帧（待机/招手/睡觉/学习/敲鼓/举鱼）
-│   ├── pet_config.json          # 桌宠配置：行走时间表 + 气泡提醒（缺失时自动生成）
-│   ├── pet_walk_*.png           # 宠物行走动画帧（8 帧原画，兜底用）
-│   ├── pet_walk.svg             # 60fps 行走动画（utils/build_pet_walk_svg.py 生成）
+│   ├── pet.png                  # DeepSeek Chan 静态图
+│   ├── pet_actions.png          # DeepSeek Chan 动作表（待机/招手/睡觉/学习/敲鼓/举鱼/行走）
+│   ├── pet_actions_*_chibi.webp # 四个 Q 版宠物的 9 行动作表（含左右行走行）
+│   ├── pet_*_chibi.png          # 四个 Q 版宠物的静态兜底图
+│   ├── pet_actions.json         # 外观与动作定义：五个外观、动作行/帧数/帧间隔、菜单文字、台词
+│   ├── pet_config.json          # 桌宠配置：当前外观 + 行走时间表 + 气泡提醒（缺失时自动生成）
+│   ├── NOTICE-llm-pet.md        # 四个 Q 版宠物素材的署名与使用条件
 │   ├── plugin_window.ui         # Qt Designer 界面文件（插件管理）
 │   ├── plugins_config.json      # 插件启停状态（首次修改后生成）
 │   └── subject_schedule.json    # 课程表：{"学科": [{"weekday": "Mon", "time": "HH:MM-HH:MM"}]}
 ├── utils/
-│   ├── build_pet_actions.py     # 从 pics/All.webp 生成 pet_actions.png
-│   └── build_pet_walk_svg.py    # 把 8 帧原画合成为 pet_walk.svg
+│   └── build_pet_actions.py     # 从 pics/All.webp 生成 DeepSeek Chan 的 pet_actions.png
 ├── .gitignore
 └── LICENSE
 ```

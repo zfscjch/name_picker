@@ -5,7 +5,8 @@
 行、帧数、帧间隔、菜单文字等全部来自 JSON，不再写死在代码里：
 
 - DeepSeek Chan 的动作表由 pics/All.webp 生成（client/pet_actions.png）；
-- 奶龙的动作表由 pics/nailong.webp 生成（client/pet_actions_nailong.png）。
+- 四个 Q 版宠物直接使用 llm-pet 的 9 行动作表（client/pet_actions_*_chibi.webp），
+  行走也取自同一张表。
 """
 import os
 import math
@@ -211,7 +212,7 @@ class ActionFish(QWidget):
             self._frames = frames_map.get(action) or []
             interval = spec.get("interval_ms", 150)
         else:
-            # 该外观没有睡觉动作时，退回待机帧（例如奶龙）
+            # 该外观没有睡觉动作时，退回待机帧
             idle_spec = find_action(appearance, "idle")
             self._frames = frames_map.get("idle") or []
             interval = idle_spec.get("interval_ms", 180) if idle_spec else 180
