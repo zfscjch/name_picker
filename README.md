@@ -9,9 +9,10 @@ Name Picker 是一款用 Python 编写的轻量级桌面工具，专为课堂互
 ## ✨ 功能特性
 
 - **随机点名** — 一键从名单中随机抽取，公平公正。
-- **宠物动画** — 走路与待机、互动动作共用一张 8 列动作表（`pet_actions.png` 等），不再单独携带 `pet_walk_*.svg` / PNG 走路素材；自带左右行走行的宠物会按朝向直接选用对应行。
-- **多套桌宠外观** — 内置 **DeepSeek Chan** 与 **ChatGPT / Claude / Gemini / Kimi Q 版** 共五套外观，外观与各自动作（敲鼓、陪我学习、喂小鱼干、检查作业……）都定义在 `client/pet_actions.json` 中，右键菜单「🎭 外观」可随时切换；右键菜单中的动作项直接来自 JSON 里当前外观的 `menu_label`。四个 Q 版素材来自 llm-pet（作者 ZipZipPipe），仅限非商业使用，详见 `client/NOTICE-llm-pet.md`。
-- **宠物互动** — 左键抽名、中键摸头；右键可喂小鱼干、敲小鼓、切换「自由散步 / 跟着鼠标 / 原地待机」。宠物空闲时会看向鼠标、悬停会招手打招呼、偶尔自言自语，闲着发呆还会打瞌睡，也能让它坐下来陪你学习；防拖堂全屏页里也有一条睡觉的大肥鱼。默认开启「🌙 安静模式」：走得更慢、待机动作更缓、更少说话，右键可切回活泼模式。
+- **宠物动画** — 走路与待机、互动动作共用一张 8 列动作表，全部收在 `client/pets/`，不再单独携带 `pet_walk_*.svg` / PNG 走路素材。六套皮肤统一只取干净的朝右行走原画，朝左时水平镜像，不使用原图里带拉伸/残影的左向行。各皮肤再用 `walk.frame_order` 按「落脚 → 支撑脚后移 → 蹬地 → 摆动腿前摆」的人体步态重排原画帧；行走按实际位移推进步态，斜走、加减速与安静模式都不会「滑步」。
+- **多套桌宠外观** — 内置 **DeepSeek 蓝色大肥鱼 / 腾讯混元 / ChatGPT / Claude / Gemini / Kimi** 六套 Q 版外观，外观与各自动作（摸头、招手、跳一下、陪我学习、检查作业……）都定义在 `client/pets/pet_actions.json` 中，右键菜单「🎭 外观」可随时切换；右键菜单中的动作项直接来自 JSON 里当前外观的 `menu_label`。六套 Q 版素材来自 llm-pet（作者 ZipZipPipe），仅限非商业使用，详见 `client/NOTICE-llm-pet.md`。
+- **宠物互动** — 左键抽名、中键摸头；右键可让它跳一下、陪你学习、检查作业，切换「自由散步 / 跟着鼠标 / 原地待机」。宠物空闲时会看向鼠标、悬停会招手打招呼、偶尔自言自语，闲着发呆还会打瞌睡；防拖堂全屏页里也有一条睡觉的大肥鱼。默认开启「🌙 安静模式」：走得更慢、待机动作更缓、更少说话，右键可切回活泼模式。
+- **桌宠克隆** — 右键任意桌宠选择「🧬 克隆桌宠」，会在旁边生成一只同外观的独立桌宠。每个实例可分别通过「🎭 外观」换装，克隆体的选择只保存在自己的内存里，不改写 `pet_actions.json` / `pet_config.json`，也不影响原始桌宠或其他克隆体；克隆体还能继续克隆。克隆体菜单的最后一项是「删除此克隆体」，只移除它自己；原始桌宠的最后一项仍是「退出程序」。克隆体是本次运行的临时实例，重启程序后不会恢复。
 - **插件系统** — 通过 `plugins.py` 支持功能扩展；内置插件管理界面（`plugin_window.ui` + `plugin_window.py`），可启用/禁用、重载、编辑插件并查看加载错误。
 - **公平抽取历史** — 自动记录每位同学的累计抽取次数，并通过 `history_counts` 传给插件，供 `secRandom.py` 模拟 SecRandom 的动态权重；可在插件管理中一键清空。
 - **图形化设置** — 提供直观的设置对话框（`settings_dialog.py`），方便管理名单和偏好。
@@ -30,7 +31,7 @@ Name Picker 是一款用 Python 编写的轻量级桌面工具，专为课堂互
 |------|------|
 | 语言 | Python 3 |
 | GUI 框架 | PyQt5（基于 `.ui` 文件构建界面） |
-| 动画资源 | 动作表 PNG / WebP（8 列，每格 192×208，行走与动作同表） |
+| 动画资源 | 六套 Q 版 WebP 动作表（8 列，每格 192×208，行走与动作同表） |
 | 插件机制 | 自定义 `plugins.py` 模块 |
 
 ---
@@ -66,7 +67,8 @@ python -m name_picker
 | 文件 | 作用 | 缺失时 |
 |------|------|--------|
 | `client/pet_config.json` | 桌宠当前外观 + 行走时间表 + 气泡提醒 | 自动生成默认配置；若存在旧版 `pet_walk.json` / `pet_reminders.json`，会先合并迁移 |
-| `client/pet_actions.json` | 桌宠外观与动作定义（每个外观的动作表、动作行/帧数/帧间隔、右键菜单文字、台词等） | 随程序发布；缺失时桌宠退回静态图且没有动作项 |
+| `client/pets/pet_actions.json` | 桌宠外观与动作定义（每个外观的动作表、动作行/帧数/帧间隔、行走节奏、右键菜单文字、台词等） | 随程序发布；缺失时桌宠无法显示动作 |
+| `client/pets/pet_actions_*_chibi.webp` | 六套 Q 版外观的 9 行动作表，与 `pet_actions.json` 同目录 | 随程序发布 |
 | `client/dismiss_config.json` | 防拖堂开关、下课时间、演示进程、下课行为（保持安静页 / 模拟蓝屏 / 模拟进程异常）、延迟分钟数、启用防拖堂的学科与是否结束演示进程 | 自动生成默认配置 |
 | `client/subject_schedule.json` | 按学科防拖堂用的课程表，格式 `{"学科": [{"weekday": "Mon", "time": "HH:MM-HH:MM"}, ...]}` | 视为空课程表；在设置对话框中填写后生成 |
 | `client/plugins_config.json` | 插件启用/禁用状态 | 不存在时默认全部启用；在插件管理界面修改后自动生成 |
@@ -75,7 +77,7 @@ python -m name_picker
 
 ```json
 {
-  "appearance": "deepseek",
+  "appearance": "deepseek-chibi",
   "walk": {
     "walk_speed": 5,
     "walk_time_ranges": [{"start": "07:55", "end": "08:00"}]
@@ -87,32 +89,36 @@ python -m name_picker
 }
 ```
 
-- `appearance`：当前桌宠外观的 `id`（对应 `pet_actions.json` 里的外观）；留空或无效时使用 JSON 的 `default`。
+- `appearance`：当前桌宠外观的 `id`（对应 `pets/pet_actions.json` 里的外观）；留空或无效时使用 JSON 的 `default`（现为 `deepseek-chibi`）。
 - `walk.walk_time_ranges`：桌宠只在这些时间段内散步，`start` / `end` 为 `HH:MM`，支持跨零点（如 `22:00` ~ `01:00`）；空列表表示不按时间表散步。
-- `walk.walk_speed`：每 50ms 移动的像素数（最小 1）。
+- `walk.walk_speed`：基准移动速度（每 50ms 的像素数，最小 1）。各外观会在 JSON 里用自己的 `speed_factor` 换算成实际步速（Q 版当前为 ×2.4），所以旧配置里的 `walk_speed: 5` 也能得到正常步态。
 - `reminders`：区间式用 `start` + `end`，定点式用 `time`；`duration` 为气泡显示秒数。
 - 以上配置文件都属于本机配置（已加入 `.gitignore`），由程序自动维护，删掉后会重新生成（课程表除外，删掉后需重新填写）。
 - 打包后的程序把配置放在程序目录下（PyInstaller 6 的 `_internal` 子目录），升级时会保留用户配置。
 
-`pet_actions.json`（外观与动作定义，随程序一起发布，可直接编辑）示例：
+`pets/pet_actions.json`（外观与动作定义，随程序一起发布，可直接编辑）示例：
 
 ```json
 {
-  "default": "deepseek",
+  "version": 3,
+  "default": "deepseek-chibi",
   "appearances": [
     {
-      "id": "deepseek",
-      "name": "DeepSeek Chan",
-      "pet_action": "pet_actions.png",
-      "static": "pet.png",
-      "walk": {"row": 6, "frames": 8, "frame_ms": 150, "bob_px": 4, "bob_count": 2},
+      "id": "deepseek-chibi",
+      "name": "DeepSeek 蓝色大肥鱼 · Q 版",
+      "pet_action": "pet_actions_deepseek_chibi.webp",
+      "source": "name_picker_skin/llm-pet/pets/deepseek-chibi/spritesheet.webp",
+      "walk": {
+        "right_row": 1, "frames": 8, "frame_ms": 80,
+        "frame_order": [7, 2, 0, 4, 5, 1, 3, 6],
+        "stride_px": 168, "speed_factor": 2.4, "bob_px": 0, "bob_count": 0
+      },
       "actions": [
-        {"id": "idle", "row": 0, "frames": 7, "interval_ms": 180, "loop": true},
+        {"id": "idle", "row": 0, "frames": 6, "interval_ms": 180, "loop": true},
         {
-          "id": "drum", "name": "敲鼓", "menu_label": "🥁  敲一段",
-          "row": 4, "frames": 6, "interval_ms": 120,
-          "loop": true, "duration_ms": 3500, "block_walk": true,
-          "say": ["咚咚咚！给你来一段～"]
+          "id": "study", "name": "陪我学习", "menu_label": "📚  陪我学习",
+          "row": 7, "frames": 6, "interval_ms": 180, "loop": true,
+          "toggle": true, "block_walk": true, "pause_walk": true
         }
       ]
     }
@@ -120,7 +126,21 @@ python -m name_picker
 }
 ```
 
-- `pet_action`：动作表图片（8 列，每格 192×208，`row` 指定第几行）。`walk.row` 指定朝左的行走行，`walk.right_row` 可选（朝右的行走行，省略时把 `walk.row` 水平镜像），`walk.frames` 是取该行前多少列；走路帧不再依赖 SVG。
+- `pet_action`：动作表文件名，相对于 `client/pets/`（随包后是 `_internal/pets/`）。图片为 8 列、每格 192×208，`row` 指定第几行。`source` 只记录皮肤来源，运行时不读取。
+- `walk.row` 是朝左的原始行走行，`walk.right_row` 是朝右的原始行走行；只写其中一行时，另一方向用它的水平镜像。`walk.frames` 是取该行前多少列。六套内置皮肤的左向原画都有不同程度的肢体不一致、拉伸或残影，因此 JSON 只写干净的 `right_row: 1`，朝左统一由这条原画镜像得到。
+- `walk.frame_order` 是行走帧的播放顺序（0 起，指向从行走行切出的原始帧，原画本身不被改动）。长度必须等于 `walk.frames` 或取其子集，不能越界、重复；省略或非法时退回原始顺序。当前各皮肤的步态顺序：
+
+  | 皮肤 | `frame_order` | 说明 |
+  |---|---|---|
+  | DeepSeek | `[7, 2, 0, 4, 5, 1, 3, 6]` | 从落脚姿态开始，支撑脚逐帧后移，最后蹬地腾空再回到落脚 |
+  | 腾讯混元 | `[0, 1, 2, 3, 4, 5, 6, 7]` | 原始顺序已是连贯的步态，保留作对照 |
+  | ChatGPT | `[0, 4, 1, 7, 2, 6, 3, 5]` | 两组完整的脚掌滚动相（支撑脚由前向后），去掉原顺序中的来回抖动 |
+  | Claude | `[0, 1, 2, 7, 4, 3, 5, 6]` | 落脚→下沉→后蹬→对侧落脚→…平滑相接 |
+  | Gemini | `[0, 2, 6, 4, 1, 5, 7, 3]` | 两组连续的后移支撑与交替落脚 |
+  | Kimi | `[0, 1, 2, 3]` | 只取一组完整的接触→抬腿循环，去掉重复的第二组，避免高抬腿连跳 |
+
+- `walk.stride_px` 是完整步态循环前进的像素数（默认 168），`walk.speed_factor` 把 `walk.walk_speed` 换算成适合这组动作帧的步速（多数 ×2.4；Kimi 取短循环后为 ×1.6，配合 `frame_ms: 260`，步频更接近人走路）。程序按实际移动距离推进帧相位：安静模式、斜走、提速时步伐都跟实际位移同步。没有 `stride_px` 的旧 JSON 仍按 `frame_ms` 定时播放。
+- `static` 是可选的自定义静态兜底图（同样相对 `pets/`），内置六套外观不需要它；动作缺失时会退回待机帧。
 - 带 `menu_label` 的动作会按 JSON 顺序出现在右键菜单里；`toggle: true` 表示开关型动作（如「陪我学习」，`menu_active_label` 是选中后的文字）。
 - `block_walk` / `pause_walk` / `say` / `stop_say` / `hearts` / `jump` / `walk_boost_seconds` 等字段控制动作播放时的行为，详见 `client/name_picker/pet_appearance.py` 顶部说明。
 
@@ -186,7 +206,7 @@ name_picker/
 │   │   ├── dismiss.py           # 窗口关闭/隐藏处理
 │   │   ├── log.py               # 统一日志（轮转文件 + 未捕获异常钩子）
 │   │   ├── main_window.py       # 主窗口逻辑
-│   │   ├── pet_appearance.py    # 桌宠外观与动作定义（pet_actions.json 读写 / 当前外观）
+│   │   ├── pet_appearance.py    # 桌宠外观与动作定义（pets/pet_actions.json 读写 / 当前外观）
 │   │   ├── pet_config.py        # 桌宠配置（pet_config.json 读写 / 旧文件迁移）
 │   │   ├── plugins.py           # 插件系统
 │   │   ├── settings_dialog.py   # 设置对话框（含按学科防拖堂）
@@ -197,18 +217,14 @@ name_picker/
 │   ├── dismiss_config.json      # 防拖堂配置（缺失时自动生成）
 │   ├── main_window.ui           # Qt Designer 界面文件（主窗口）
 │   ├── name_picker.py           # 客户端启动脚本
-│   ├── pet.png                  # DeepSeek Chan 静态图
-│   ├── pet_actions.png          # DeepSeek Chan 动作表（待机/招手/睡觉/学习/敲鼓/举鱼/行走）
-│   ├── pet_actions_*_chibi.webp # 四个 Q 版宠物的 9 行动作表（含左右行走行）
-│   ├── pet_*_chibi.png          # 四个 Q 版宠物的静态兜底图
-│   ├── pet_actions.json         # 外观与动作定义：五个外观、动作行/帧数/帧间隔、菜单文字、台词
 │   ├── pet_config.json          # 桌宠配置：当前外观 + 行走时间表 + 气泡提醒（缺失时自动生成）
-│   ├── NOTICE-llm-pet.md        # 四个 Q 版宠物素材的署名与使用条件
+│   ├── pets/                    # 桌宠动作资源目录（pet_action 与 JSON 集中在此）
+│   │   ├── pet_actions.json     # 六套外观：动作表、动作行/帧数/帧间隔、行走节奏、菜单文字、台词
+│   │   └── pet_actions_*_chibi.webp # deepseek / hunyuan / chatgpt / claude / gemini / kimi 的 9 行动作表
+│   ├── NOTICE-llm-pet.md        # 六套 Q 版宠物素材的署名与使用条件
 │   ├── plugin_window.ui         # Qt Designer 界面文件（插件管理）
 │   ├── plugins_config.json      # 插件启停状态（首次修改后生成）
 │   └── subject_schedule.json    # 课程表：{"学科": [{"weekday": "Mon", "time": "HH:MM-HH:MM"}]}
-├── utils/
-│   └── build_pet_actions.py     # 从 pics/All.webp 生成 DeepSeek Chan 的 pet_actions.png
 ├── .gitignore
 └── LICENSE
 ```

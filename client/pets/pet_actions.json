@@ -1,54 +1,50 @@
 {
-  "version": 2,
-  "default": "deepseek",
+  "version": 3,
+  "default": "deepseek-chibi",
   "appearances": [
     {
-      "id": "deepseek",
-      "name": "蓝色大肥鱼",
-      "pet_action": "pet_actions.png",
-      "source": "pics/All.webp",
-      "static": "pet.png",
+      "id": "deepseek-chibi",
+      "name": "DeepSeek 蓝色大肥鱼 · Q 版",
+      "pet_action": "pet_actions_deepseek_chibi.webp",
+      "source": "name_picker_skin/llm-pet/pets/deepseek-chibi/spritesheet.webp",
       "walk": {
-        "row": 6,
+        "right_row": 1,
         "frames": 8,
-        "frame_ms": 150,
-        "bob_px": 4,
-        "bob_count": 2
+        "frame_ms": 80,
+        "frame_order": [7, 2, 0, 4, 5, 1, 3, 6],
+        "stride_px": 168,
+        "speed_factor": 2.4,
+        "bob_px": 0,
+        "bob_count": 0
       },
       "actions": [
         {
           "id": "idle",
           "name": "待机",
           "row": 0,
-          "frames": 7,
+          "frames": 6,
           "interval_ms": 180,
           "loop": true
         },
         {
           "id": "wave",
           "name": "招手",
-          "row": 1,
+          "row": 3,
           "frames": 4,
           "interval_ms": 130,
           "loop": false
         },
         {
-          "id": "sleep",
-          "name": "睡觉",
-          "row": 2,
-          "frames": 6,
-          "interval_ms": 220,
-          "loop": false,
-          "hold_last": true,
-          "block_walk": true
-        },
-        {
           "id": "pet_head",
           "name": "摸摸头",
           "menu_label": "💗  摸摸头",
+          "row": 3,
+          "frames": 4,
+          "interval_ms": 130,
+          "loop": false,
           "say": [
             "嘿嘿，好舒服～",
-            "再摸一下嘛",
+            "再摸一下嘛～",
             "咕噜咕噜…",
             "最喜欢你啦～"
           ],
@@ -57,59 +53,52 @@
           "jump": 14
         },
         {
-          "id": "fish",
-          "name": "喂小鱼干",
-          "menu_label": "🐟  喂小鱼干",
-          "row": 5,
-          "frames": 8,
-          "interval_ms": 150,
-          "loop": true,
-          "duration_ms": 3200,
-          "block_walk": true,
-          "say": [
-            "小鱼干！最喜欢了～",
-            "吃饱啦，有力气走路了！",
-            "嗷呜——谢谢投喂！"
-          ],
-          "say_seconds": 3.5,
-          "hearts": 8,
-          "jump": 10,
-          "walk_boost_seconds": 45
-        },
-        {
-          "id": "tease",
+          "id": "jump",
           "name": "跳一下",
           "menu_label": "🤸  跳一下",
+          "row": 4,
+          "frames": 5,
+          "interval_ms": 110,
+          "loop": false,
+          "block_walk": true,
           "say": [
-            "哇！跳这么高！",
+            "哇！鲸尾一甩，跳这么高！",
             "看我表演一个鲤鱼跳龙门！"
           ],
           "say_seconds": 3.0,
-          "hearts": 3,
-          "jump": 22
+          "hearts": 2
         },
         {
-          "id": "drum",
-          "name": "敲鼓",
-          "menu_label": "🥁  敲一段",
-          "row": 4,
-          "frames": 6,
-          "interval_ms": 120,
-          "loop": true,
-          "duration_ms": 3500,
+          "id": "sad",
+          "name": "沮丧",
+          "menu_label": "😢  沮丧一下",
+          "row": 5,
+          "frames": 8,
+          "interval_ms": 150,
+          "loop": false,
           "block_walk": true,
           "say": [
-            "咚咚咚！给你来一段～",
-            "听我敲一段小鼓！"
+            "呜…让我缓一缓…",
+            "唉，没做好…"
           ],
           "say_seconds": 2.6
+        },
+        {
+          "id": "sleep",
+          "name": "休息",
+          "row": 6,
+          "frames": 6,
+          "interval_ms": 200,
+          "loop": false,
+          "hold_last": true,
+          "block_walk": true
         },
         {
           "id": "study",
           "name": "陪我学习",
           "menu_label": "📚  陪我学习",
           "menu_active_label": "📚  结束学习",
-          "row": 3,
+          "row": 7,
           "frames": 6,
           "interval_ms": 180,
           "loop": true,
@@ -117,7 +106,7 @@
           "block_walk": true,
           "pause_walk": true,
           "say": [
-            "一起学习吧～",
+            "一起学习吧，我陪你～",
             "翻开小本本，认真模式启动！"
           ],
           "say_seconds": 3.0,
@@ -125,6 +114,152 @@
             "学习结束，休息一下～"
           ],
           "stop_say_seconds": 2.5
+        },
+        {
+          "id": "review",
+          "name": "检查作业",
+          "menu_label": "🔍  检查一下",
+          "row": 8,
+          "frames": 6,
+          "interval_ms": 160,
+          "loop": true,
+          "duration_ms": 3200,
+          "block_walk": true,
+          "say": [
+            "让我仔细检查一下～",
+            "嗯…这里写得不错！"
+          ],
+          "say_seconds": 2.6
+        }
+      ]
+    },
+    {
+      "id": "hunyuan-chibi",
+      "name": "腾讯混元宠物 · Q 版",
+      "pet_action": "pet_actions_hunyuan_chibi.webp",
+      "source": "name_picker_skin/llm-pet/pets/hunyuan-chibi/spritesheet.webp",
+      "walk": {
+        "right_row": 1,
+        "frames": 8,
+        "frame_ms": 80,
+        "frame_order": [0, 1, 2, 3, 4, 5, 6, 7],
+        "stride_px": 168,
+        "speed_factor": 2.4,
+        "bob_px": 0,
+        "bob_count": 0
+      },
+      "actions": [
+        {
+          "id": "idle",
+          "name": "待机",
+          "row": 0,
+          "frames": 6,
+          "interval_ms": 180,
+          "loop": true
+        },
+        {
+          "id": "wave",
+          "name": "招手",
+          "row": 3,
+          "frames": 4,
+          "interval_ms": 130,
+          "loop": false
+        },
+        {
+          "id": "pet_head",
+          "name": "摸摸头",
+          "menu_label": "💗  摸摸头",
+          "row": 3,
+          "frames": 4,
+          "interval_ms": 130,
+          "loop": false,
+          "say": [
+            "嘿嘿，好舒服～",
+            "再摸一下嘛～",
+            "最喜欢你啦～"
+          ],
+          "say_seconds": 3.0,
+          "hearts": 5,
+          "jump": 14
+        },
+        {
+          "id": "jump",
+          "name": "跳一下",
+          "menu_label": "🤸  跳一下",
+          "row": 4,
+          "frames": 5,
+          "interval_ms": 110,
+          "loop": false,
+          "block_walk": true,
+          "say": [
+            "围巾一甩，看我跳一个！",
+            "哇，跳起来啦！"
+          ],
+          "say_seconds": 3.0,
+          "hearts": 2
+        },
+        {
+          "id": "sad",
+          "name": "沮丧",
+          "menu_label": "😢  沮丧一下",
+          "row": 5,
+          "frames": 8,
+          "interval_ms": 150,
+          "loop": false,
+          "block_walk": true,
+          "say": [
+            "呜…让我缓一缓…",
+            "唉，没做好…"
+          ],
+          "say_seconds": 2.6
+        },
+        {
+          "id": "sleep",
+          "name": "休息",
+          "row": 6,
+          "frames": 6,
+          "interval_ms": 200,
+          "loop": false,
+          "hold_last": true,
+          "block_walk": true
+        },
+        {
+          "id": "study",
+          "name": "陪我学习",
+          "menu_label": "📚  陪我学习",
+          "menu_active_label": "📚  结束学习",
+          "row": 7,
+          "frames": 6,
+          "interval_ms": 180,
+          "loop": true,
+          "toggle": true,
+          "block_walk": true,
+          "pause_walk": true,
+          "say": [
+            "算盘一放，一起学习吧～",
+            "认真模式启动！"
+          ],
+          "say_seconds": 3.0,
+          "stop_say": [
+            "学习结束，休息一下～"
+          ],
+          "stop_say_seconds": 2.5
+        },
+        {
+          "id": "review",
+          "name": "检查作业",
+          "menu_label": "🔍  检查一下",
+          "row": 8,
+          "frames": 6,
+          "interval_ms": 160,
+          "loop": true,
+          "duration_ms": 3200,
+          "block_walk": true,
+          "say": [
+            "让我仔细检查一下～",
+            "嗯…这里写得不错！"
+          ],
+          "say_seconds": 2.6
         }
       ]
     },
@@ -133,12 +268,13 @@
       "name": "ChatGPT 宠物 · Q 版",
       "pet_action": "pet_actions_chatgpt_chibi.webp",
       "source": "name_picker_skin/llm-pet/pets/chatgpt-chibi/spritesheet.webp",
-      "static": "pet_chatgpt_chibi.png",
       "walk": {
-        "row": 2,
         "right_row": 1,
         "frames": 8,
-        "frame_ms": 120,
+        "frame_ms": 80,
+        "frame_order": [0, 4, 1, 7, 2, 6, 3, 5],
+        "stride_px": 168,
+        "speed_factor": 2.4,
         "bob_px": 0,
         "bob_count": 0
       },
@@ -262,12 +398,13 @@
       "name": "Claude 宠物 · Q 版",
       "pet_action": "pet_actions_claude_chibi.webp",
       "source": "name_picker_skin/llm-pet/pets/claude-chibi/spritesheet.webp",
-      "static": "pet_claude_chibi.png",
       "walk": {
-        "row": 2,
         "right_row": 1,
         "frames": 8,
-        "frame_ms": 120,
+        "frame_ms": 80,
+        "frame_order": [0, 1, 2, 7, 4, 3, 5, 6],
+        "stride_px": 168,
+        "speed_factor": 2.4,
         "bob_px": 0,
         "bob_count": 0
       },
@@ -391,12 +528,13 @@
       "name": "Gemini 宠物 · Q 版",
       "pet_action": "pet_actions_gemini_chibi.webp",
       "source": "name_picker_skin/llm-pet/pets/gemini-chibi/spritesheet.webp",
-      "static": "pet_gemini_chibi.png",
       "walk": {
-        "row": 2,
         "right_row": 1,
         "frames": 8,
-        "frame_ms": 120,
+        "frame_ms": 80,
+        "frame_order": [0, 2, 6, 4, 1, 5, 7, 3],
+        "stride_px": 168,
+        "speed_factor": 2.4,
         "bob_px": 0,
         "bob_count": 0
       },
@@ -520,12 +658,13 @@
       "name": "Kimi 宠物 · Q 版",
       "pet_action": "pet_actions_kimi_chibi.webp",
       "source": "name_picker_skin/llm-pet/pets/kimi-chibi/spritesheet.webp",
-      "static": "pet_kimi_chibi.png",
       "walk": {
-        "row": 2,
         "right_row": 1,
         "frames": 8,
-        "frame_ms": 120,
+        "frame_ms": 260,
+        "frame_order": [0, 1, 2, 3],
+        "stride_px": 168,
+        "speed_factor": 1.6,
         "bob_px": 0,
         "bob_count": 0
       },

@@ -23,11 +23,13 @@ else:
     BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def ui_path(filename: str) -> str:
-    """返回 .ui / .png / .json 等资源路径（打包后优先用 _MEIPASS）。"""
-    if hasattr(sys, "_MEIPASS"):
-        return os.path.join(sys._MEIPASS, filename)
-    return os.path.join(BASE_DIR, filename)
+def ui_path(filename: str, *parts: str) -> str:
+    """返回 .ui / .png / .json 等资源路径（打包后优先用 _MEIPASS）。
+
+    额外参数用于继续拼接子路径，例如 ``ui_path("pets", "pet_actions.json")``。
+    """
+    root = sys._MEIPASS if hasattr(sys, "_MEIPASS") else BASE_DIR
+    return os.path.join(root, filename, *parts)
 
 
 def app_icon():

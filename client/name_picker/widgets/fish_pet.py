@@ -8,17 +8,16 @@ import datetime
 from datetime import datetime as dt  # 用于 dt.now()
 
 from PyQt5.QtCore import Qt, QTimer, QPoint, QPointF, QRect, QElapsedTimer
-from PyQt5.QtGui import QColor, QCursor, QPainter, QPainterPath, QPixmap
+from PyQt5.QtGui import QColor, QCursor, QPainter, QPainterPath, QPixmap, QTransform
 from PyQt5.QtWidgets import (
     QWidget, QMenu, QAction, QActionGroup, QMessageBox, QApplication,
 )
 
-from ..config import (
-    PET_SIZE_RATIO, PET_SIZE_MIN, PET_SIZE_MAX, ui_path,
-)
+from ..config import PET_SIZE_RATIO, PET_SIZE_MIN, PET_SIZE_MAX
 from ..pet_config import load_pet_config
 from ..pet_appearance import (
-    get_current_appearance, load_appearance_config, set_current_appearance,
+    get_current_appearance, load_appearance_config, pet_asset_path,
+    set_current_appearance,
 )
 from ..autostart import set_autostart, is_autostart_enabled, last_error
 from .speech_bubble import SpeechBubble
@@ -28,7 +27,7 @@ from .pet_actions import (
     load_action_sheet,
 )
 
-# 行走动画的默认节奏（pet_actions.json 的 walk 段未指定时使用）
+# 行走动画的默认节奏（pets/pet_actions.json 的 walk 段未指定时使用）
 WALK_FRAME_MS = 150
 WALK_BOB_PX = 4.0
 WALK_BOB_COUNT = 2.0
@@ -68,13 +67,16 @@ ACTIVE_IDLE_FRAME_SECONDS = 0.6
 def load_walk_animation(appearance=None):
     """从外观 ``pet_action`` 指向的动作表按行切出行走帧。
 
-    ``appearance["walk"]`` 来自 pet_actions.json：``row`` 是朝左的行走行，
-    ``right_row`` 可选（朝右的行走行，省略时把朝左的帧水平镜像），``frames``
+    ``appearance["walk"]`` 来自 pets/pet_actions.json：``row`` 是朝左的行走行，
+    ``right_row`` 是朝右的行走行。只给一行时，用它水平镜像补出另一方向
+    （只给 right_row 时先镜像成朝左的主序列，朝右仍用原画）；``frames``
     是取该行前多少列。返回 dict：
       frames / right_frames: list[QPixmap]
       count:      int             朝左行走的帧数
       frame_size: (w, h)          单帧尺寸
       frame_ms / bob_px / bob_count: 步态节奏与起伏参数
+      stride_px / speed_factor:   每个循环的实际位移、外观速度倍率
+      frame_order:                最终播放顺序（原始帧下标，可少于整行）
     """
     appearance = appearance or {}
     walk_cfg = appearance.get("walk") or {}
@@ -86,16 +88,24 @@ def load_walk_animation(appearance=None):
         count = max(0, int(walk_cfg.get("frames") or 0))
     except (TypeError, ValueError):
         count = 0
+    try:
+        right_row = int(walk_cfg.get("right_row"))
+    except (TypeError, ValueError):
+        right_row = None
     result = {
         "frames": [],
         "right_frames": [],
+        "frame_order": [],
         "count": 0,
         "frame_size": (0, 0),
         "frame_ms": max(5.0, float(walk_cfg.get("frame_ms") or WALK_FRAME_MS)),
+        "stride_px": max(0.0, float(walk_cfg.get("stride_px") or 0.0)),
+        "speed_factor": max(0.01, float(walk_cfg.get("speed_factor") or 1.0)),
         "bob_px": max(0.0, float(walk_cfg.get("bob_px", WALK_BOB_PX))),
         "bob_count": max(0.0, float(walk_cfg.get("bob_count", WALK_BOB_COUNT))),
     }
-    sheet = load_action_sheet(appearance) if row is not None and count > 0 else None
+    has_source_row = row is not None or right_row is not None
+    sheet = load_action_sheet(appearance) if has_source_row and count > 0 else None
     if sheet is None:
         return result
 
@@ -114,17 +124,43 @@ def load_walk_animation(appearance=None):
                 frames.append(frame)
         return frames
 
-    frames = slice_row(row)
+    frames = slice_row(row) if row is not None else []
+    right_frames = slice_row(right_row) if right_row is not None else []
+    # 原始动作表负责提供姿态素材，具体播放顺序由 frame_order 按步态阶段指定。
+    # 顺序对左右两份原始行同时生效；只取部分帧可以去掉原表里多余的重复步。
+    order = []
+    order_raw = walk_cfg.get("frame_order")
+    if isinstance(order_raw, (list, tuple)) and order_raw:
+        try:
+            parsed = [int(item) for item in order_raw]
+        except (TypeError, ValueError):
+            parsed = []
+        if (
+            len(parsed) == len(order_raw)
+            and len(set(parsed)) == len(parsed)
+            and all(0 <= index < count for index in parsed)
+        ):
+            order = parsed
+    if order:
+        if len(frames) == count:
+            frames = [frames[index] for index in order]
+        if len(right_frames) == count:
+            right_frames = [right_frames[index] for index in order]
+    else:
+        order = list(range(count))
+    if not frames and right_frames:
+        # 有些皮肤的某一方向整行都有拉伸/残影，只保留干净的一行并镜像复用。
+        frames = [
+            frame.transformed(QTransform().scale(-1.0, 1.0))
+            for frame in right_frames
+        ]
+        frames = [frame for frame in frames if not frame.isNull()]
     if not frames:
         return result
-    try:
-        right_row = int(walk_cfg.get("right_row"))
-    except (TypeError, ValueError):
-        right_row = None
-    right_frames = slice_row(right_row) if right_row is not None else []
     result.update({
         "frames": frames,
         "right_frames": right_frames,
+        "frame_order": order,
         "count": len(frames),
         "frame_size": (frames[0].width(), frames[0].height()),
     })
@@ -132,14 +168,15 @@ def load_walk_animation(appearance=None):
 
 
 class FishPet(QWidget):
-    """大肥鱼桌宠。"""
+    """桌宠。原始桌宠与克隆体共用该类；克隆体的外观独立于全局配置。"""
 
-    def __init__(self, owner):
+    def __init__(self, owner, *, is_clone=False, appearance_id=None, position=None):
         super().__init__(
             None,
             Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool,
         )
         self.owner = owner
+        self.is_clone = bool(is_clone)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         pet_size = self._calc_pet_size()
         self.setFixedSize(pet_size, pet_size)
@@ -158,6 +195,8 @@ class FishPet(QWidget):
         self._walk_frame_count = 0
         self._walk_frame_size = (CELL_W, CELL_H)
         self._walk_frame_ms = float(WALK_FRAME_MS)
+        self._walk_stride_px = 0.0
+        self._walk_speed_factor = 1.0
         self._bob_px = float(WALK_BOB_PX)
         self._bob_count = float(WALK_BOB_COUNT)
 
@@ -165,12 +204,16 @@ class FishPet(QWidget):
         self._actions.frame_changed.connect(self.update)
         self._actions.finished.connect(self._on_action_finished)
 
-        appearance = get_current_appearance(self._appearance_config)
+        appearance = None
+        if self.is_clone:
+            appearance = self._find_appearance(self._appearance_config, appearance_id)
+        if appearance is None:
+            appearance = get_current_appearance(self._appearance_config)
         if appearance is not None:
             self._apply_appearance(appearance)
         else:
-            # 配置缺失时退回旧版素材，至少保证程序能启动
-            self.pixmap = QPixmap(ui_path("pet.png"))
+            # 外观配置缺失时保持空图，至少保证程序能启动
+            self.pixmap = QPixmap()
             self._set_walk_animation(load_walk_animation())
         self._sleeping = False
         self._last_interaction = time.monotonic()
@@ -250,7 +293,7 @@ class FishPet(QWidget):
         self._reminder_timer.timeout.connect(self._check_reminders)
         self._reminder_timer.start()
 
-        self._place_default()
+        self._place_default(position)
         QTimer.singleShot(2000, self._check_reminders)
         QTimer.singleShot(3000, self._check_walk_schedule)
 
@@ -261,6 +304,8 @@ class FishPet(QWidget):
         self._walk_frame_count = walk["count"]
         self._walk_frame_size = walk["frame_size"]
         self._walk_frame_ms = float(walk["frame_ms"])
+        self._walk_stride_px = float(walk.get("stride_px") or 0.0)
+        self._walk_speed_factor = float(walk.get("speed_factor") or 1.0)
         self._bob_px = float(walk["bob_px"])
         self._bob_count = float(walk["bob_count"])
         if self._walk_frame_size[0] <= 0 or self._walk_frame_size[1] <= 0:
@@ -268,7 +313,7 @@ class FishPet(QWidget):
             self._walk_frame_size = (CELL_W, CELL_H)
 
     def _apply_appearance(self, appearance):
-        """应用一个外观：静态图、行走动画、动作表与动作参数全部来自 pet_actions.json。"""
+        """应用一个外观：动作表与动作参数全部来自 pets/pet_actions.json。"""
         appearance = appearance or {}
         self._appearance = appearance
         self._action_specs = {
@@ -276,8 +321,8 @@ class FishPet(QWidget):
             for action in appearance.get("actions") or []
             if action.get("id")
         }
-        static_name = str(appearance.get("static") or "pet.png")
-        self.pixmap = QPixmap(ui_path(static_name))
+        static_name = str(appearance.get("static") or "")
+        self.pixmap = QPixmap(pet_asset_path(static_name)) if static_name else QPixmap()
         self._set_walk_animation(load_walk_animation(appearance))
         self._action_frames = load_action_frames(appearance)
         self._actions.set_frames(
@@ -293,10 +338,29 @@ class FishPet(QWidget):
             return {}
         return self._action_specs.get(name, {})
 
+    @staticmethod
+    def _find_appearance(config, appearance_id):
+        target = str(appearance_id or "").strip()
+        if not target:
+            return None
+        for item in (config or {}).get("appearances") or []:
+            if item.get("id") == target:
+                return item
+        return None
+
     def _reload_appearance_config(self):
-        """右键菜单打开前重新读一次 pet_actions.json，改 JSON 后无需重启即可生效。"""
+        """右键菜单打开前重新读一次 pet_actions.json，改 JSON 后无需重启即可生效。
+
+        克隆体保持自己当前的外观 id，不会跟随全局 ``pet_config.json`` 的
+        ``appearance`` 字段变化。
+        """
         config = load_appearance_config()
-        appearance = get_current_appearance(config)
+        if self.is_clone:
+            appearance = self._find_appearance(
+                config, (self._appearance or {}).get("id"),
+            ) or get_current_appearance(config)
+        else:
+            appearance = get_current_appearance(config)
         if (
             config == self._appearance_config
             and (appearance or {}).get("id") == (self._appearance or {}).get("id")
@@ -309,16 +373,16 @@ class FishPet(QWidget):
         self.update()
 
     def _switch_appearance(self, appearance_id):
-        """右键菜单「外观」切换：重新加载素材并把选择写进 pet_config.json。"""
+        """右键菜单「外观」切换。
+
+        原始桌宠会把选择写进 pet_config.json；克隆体只切换自己的内存外观，
+        不写全局配置，也不改 pet_actions.json，因此各桌宠互不影响。
+        """
         appearance_id = str(appearance_id or "")
         if not appearance_id or appearance_id == (self._appearance or {}).get("id"):
             return
         self._appearance_config = load_appearance_config()
-        appearance = None
-        for item in self._appearance_config.get("appearances") or []:
-            if item.get("id") == appearance_id:
-                appearance = item
-                break
+        appearance = self._find_appearance(self._appearance_config, appearance_id)
         if appearance is None:
             return
         self._wake_up(say=False)
@@ -326,7 +390,8 @@ class FishPet(QWidget):
         self._stop_walking()
         self._touch()
         self._apply_appearance(appearance)
-        set_current_appearance(appearance_id)
+        if not self.is_clone:
+            set_current_appearance(appearance_id)
         self._pause_until = time.monotonic() + 0.4
         self._check_walk_schedule()
         self._say(f"现在是{appearance.get('name') or appearance_id}啦～", 2.5)
@@ -414,7 +479,7 @@ class FishPet(QWidget):
         self.update()
 
     def _current_speed(self) -> float:
-        speed = float(self._walk_speed)
+        speed = float(self._walk_speed) * self._walk_speed_factor
         if self._calm:
             speed *= CALM_SPEED_FACTOR
         if time.monotonic() < self._walk_boost_until:
@@ -443,13 +508,27 @@ class FishPet(QWidget):
                 break
         return fallback
 
-    def _advance_frame(self, dt):
-        if self._walk_frame_count > 0 and self._walk_frame_ms > 0:
-            # 安静模式下步伐放慢，避免“慢速平移 + 正常步频”的滑步感
+    def _advance_frame(self, dt, moved_px=None):
+        """推进行走帧。
+
+        配置了 ``stride_px`` 时按这一帧真正移动的像素数推进：一个完整循环正好走
+        ``stride_px``，所以直走、斜走和加减速时脚步都与实际位移同步，不会“滑步”。
+        没有 ``stride_px`` 的旧配置继续按时间与 ``frame_ms`` 播放。
+        """
+        count = self._walk_frame_count
+        if count <= 0:
+            return
+        if self._walk_stride_px > 0 and moved_px is not None:
+            self._walk_frame_pos = (
+                self._walk_frame_pos
+                + max(0.0, float(moved_px)) / self._walk_stride_px * count
+            ) % count
+        elif self._walk_frame_ms > 0:
+            # 旧式定时步态：安静模式下与移动一起放慢。
             rate = CALM_SPEED_FACTOR if self._calm else 1.0
             self._walk_frame_pos = (
                 self._walk_frame_pos + dt / self._walk_frame_ms * rate
-            ) % self._walk_frame_count
+            ) % count
 
     def _step_towards_target(self, dt) -> bool:
         """朝 _target 走一步；走到则返回 True。"""
@@ -477,8 +556,10 @@ class FishPet(QWidget):
 
     def _tick_roam(self, dt, now):
         if self._is_moving:
+            old_x, old_y = self._walk_x, self._walk_y
             arrived = self._step_towards_target(dt)
-            self._advance_frame(dt)
+            moved = math.hypot(self._walk_x - old_x, self._walk_y - old_y)
+            self._advance_frame(dt, moved)
             if arrived:
                 self._is_moving = False
                 self._walk_frame_pos = 0.0
@@ -524,15 +605,16 @@ class FishPet(QWidget):
                 return
 
         self._target = target
+        old_x, old_y = self._walk_x, self._walk_y
         arrived = self._step_towards_target(dt)
+        moved = math.hypot(self._walk_x - old_x, self._walk_y - old_y)
+        self._advance_frame(dt, moved)
         if arrived or cursor_dist <= 120.0 or target_dist <= 1.0:
             self._follow_resting = True
             self._is_moving = False
             self._walk_frame_pos = 0.0
             self._pause_until = now + 0.4
             return
-
-        self._advance_frame(dt)
 
     def _on_walk_tick(self):
         now_ms = self._walk_clock.elapsed()
@@ -550,7 +632,7 @@ class FishPet(QWidget):
             self._is_moving = False
             return
         if self._action_blocking():
-            # 动作（如睡觉 / 学习 / 敲鼓 / 举鱼）要求暂停走动时先不走路
+            # 动作（如睡觉 / 学习）要求暂停走动时先不走路
             self._is_moving = False
             return
 
@@ -830,15 +912,26 @@ class FishPet(QWidget):
             size = 160
         return max(PET_SIZE_MIN, min(PET_SIZE_MAX, size))
 
-    def _place_default(self):
+    def _place_default(self, position=None):
         try:
             geo = QApplication.primaryScreen().availableGeometry()
-            self.move(
-                geo.right() - self.width() - 40,
-                geo.bottom() - self.height() - 70,
-            )
+            if position is not None:
+                max_x = max(geo.left(), geo.right() - self.width())
+                max_y = max(geo.top(), geo.bottom() - self.height())
+                self.move(
+                    min(max(int(position.x()), geo.left()), max_x),
+                    min(max(int(position.y()), geo.top()), max_y),
+                )
+            else:
+                self.move(
+                    geo.right() - self.width() - 40,
+                    geo.bottom() - self.height() - 70,
+                )
         except Exception:
-            self.move(200, 200)
+            if position is not None:
+                self.move(int(position.x()), int(position.y()))
+            else:
+                self.move(200, 200)
         self._walk_x = float(self.x())
         self._walk_y = float(self.y())
 
@@ -967,7 +1060,7 @@ class FishPet(QWidget):
         painter.restore()
 
     def _paint_idle(self, painter, offset):
-        # 有动作帧时用 All.webp 里的站立待机（会眨眼、轻微晃动）
+        # 有动作帧时用动作表里的待机帧（会眨眼、轻微晃动）
         frames = self._action_frames.get("idle") if self._action_frames else None
         if frames:
             interval = CALM_IDLE_FRAME_SECONDS if self._calm else ACTIVE_IDLE_FRAME_SECONDS
@@ -975,7 +1068,7 @@ class FishPet(QWidget):
             self._draw_action_frame(painter, frames[index], offset)
             return
 
-        # 动作表缺失时退回 pet.png
+        # 动作表与待机帧都缺失时，退回外观配置的可选静态图
         if self.pixmap.isNull():
             painter.drawText(self.rect(), Qt.AlignCenter, "图片缺失")
             return
@@ -1001,7 +1094,7 @@ class FishPet(QWidget):
         offset = self._jump_offset()
         action_frame = self._actions.current()
         if self._actions.name and action_frame is not None:
-            # 有动作正在播放时优先显示动作帧（睡觉 / 学习 / 敲鼓 / 举鱼 / 招手等）
+            # 有动作正在播放时优先显示动作帧（睡觉 / 学习 / 招手等）
             if self._actions.name == "sleep":
                 offset += int(math.sin(self._phase) * (1 if self._calm else 2))  # 睡着后轻轻呼吸
             self._draw_action_frame(painter, action_frame, offset)
@@ -1220,11 +1313,21 @@ class FishPet(QWidget):
         act_show.triggered.connect(self._show_main)
         menu.addAction(act_show)
 
+        act_clone = QAction("🧬  克隆桌宠", menu)
+        act_clone.triggered.connect(self._clone_self)
+        menu.addAction(act_clone)
+
         menu.addSeparator()
 
-        act_quit = QAction("❌  退出程序", menu)
-        act_quit.triggered.connect(self._quit)
-        menu.addAction(act_quit)
+        if self.is_clone:
+            # 克隆体的最后一项固定为删除自己，不能从克隆体退出整个程序。
+            act_delete = QAction("删除此克隆体", menu)
+            act_delete.triggered.connect(self._delete_this_clone)
+            menu.addAction(act_delete)
+        else:
+            act_quit = QAction("❌  退出程序", menu)
+            act_quit.triggered.connect(self._quit)
+            menu.addAction(act_quit)
 
         return menu
 
@@ -1330,6 +1433,25 @@ class FishPet(QWidget):
         if box.clickedButton() is open_btn:
             from ..autostart import open_startup_folder
             open_startup_folder()
+
+    def _clone_self(self):
+        """菜单「克隆桌宠」：由主窗口登记并显示一个同外观的独立桌宠。"""
+        create_clone = getattr(self.owner, "create_pet_clone", None)
+        if not callable(create_clone):
+            return None
+        return create_clone(self)
+
+    def _delete_this_clone(self):
+        """克隆体菜单最后一项：只删除当前克隆体，不影响原始桌宠和程序。"""
+        if not self.is_clone:
+            return False
+        self.hide_all_ui()
+        remove_clone = getattr(self.owner, "remove_pet_clone", None)
+        if callable(remove_clone):
+            return remove_clone(self)
+        self.close()
+        self.deleteLater()
+        return True
 
     def _quit(self):
         self.owner.shutdown_app()

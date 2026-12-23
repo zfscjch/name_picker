@@ -7,7 +7,7 @@ import re
 from typing import List
 
 from PyQt5 import uic
-from PyQt5.QtCore import Qt, QTimer, QUrl, QT_VERSION_STR, PYQT_VERSION_STR
+from PyQt5.QtCore import Qt, QTimer, QUrl, QPoint, QT_VERSION_STR, PYQT_VERSION_STR
 from PyQt5.QtGui import QDesktopServices, QFont, QFontMetrics, QTextCursor
 from PyQt5.QtWidgets import (
     QMainWindow, QMessageBox, QProgressDialog, QListWidgetItem, QApplication, QDialog,
@@ -81,6 +81,8 @@ class NamePickerUI(QMainWindow, MainUIForm):
         self._check_error = False         # 本次检查是否出错（避免再提示“已是最新”）
 
         self._pet: FishPet = None
+        # 由原始桌宠右键菜单创建的运行时克隆体，各自拥有独立外观和定时器。
+        self._pet_clones: List[FishPet] = []
         self._shutting_down = False
 
         self.plugin_manager = PluginManager()
@@ -282,6 +284,71 @@ class NamePickerUI(QMainWindow, MainUIForm):
         except Exception:
             pass
 
+    def _all_pets(self):
+        """原始桌宠在前，随后是所有仍在运行的克隆体。"""
+        pets = []
+        if self._pet is not None:
+            pets.append(self._pet)
+        pets.extend(pet for pet in getattr(self, "_pet_clones", []) if pet is not None)
+        return pets
+
+    def _next_clone_position(self, source) -> QPoint:
+        """在桌宠周围找一个不与现有窗口完全重合、且不越出屏幕的位置。"""
+        screen = QApplication.primaryScreen().availableGeometry()
+        max_x = max(screen.left(), screen.right() - source.width())
+        max_y = max(screen.top(), screen.bottom() - source.height())
+        occupied = {(pet.x(), pet.y()) for pet in self._all_pets()}
+        step = max(24, min(source.width(), source.height()) // 4)
+        for ring in range(1, 9):
+            for sx, sy in ((1, 1), (-1, -1), (-1, 1), (1, -1)):
+                x = min(max(source.x() + sx * step * ring, screen.left()), max_x)
+                y = min(max(source.y() + sy * step * ring, screen.top()), max_y)
+                if (x, y) not in occupied:
+                    return QPoint(x, y)
+        return QPoint(
+            min(max(source.x(), screen.left()), max_x),
+            min(max(source.y(), screen.top()), max_y),
+        )
+
+    def create_pet_clone(self, source):
+        """克隆一只桌宠：复制当前外观，但后续换装只影响这个新实例。"""
+        if self._shutting_down or source is None or source not in self._all_pets():
+            return None
+        appearance_id = (source._appearance or {}).get("id")
+        clone = FishPet(
+            self,
+            is_clone=True,
+            appearance_id=appearance_id,
+            position=self._next_clone_position(source),
+        )
+        self._pet_clones.append(clone)
+        clone.show()
+        clone.raise_()
+        logger.info(
+            "创建桌宠克隆体：外观=%s，当前共有 %d 个克隆体",
+            appearance_id or "-", len(self._pet_clones),
+        )
+        return clone
+
+    def remove_pet_clone(self, pet) -> bool:
+        """删除指定克隆体；只关它自己的窗口和定时器，原始桌宠不受影响。"""
+        clones = getattr(self, "_pet_clones", [])
+        try:
+            clones.remove(pet)
+        except ValueError:
+            return False
+        logger.info("删除桌宠克隆体：剩余 %d 个克隆体", len(clones))
+        try:
+            pet.hide_all_ui()
+        except Exception:
+            logger.exception("清理克隆体界面失败")
+        try:
+            pet.close()
+        except Exception:
+            logger.exception("关闭克隆体窗口失败")
+        pet.deleteLater()
+        return True
+
     def _pet_say(self, text, duration=5):
         """供插件调用的气泡接口。"""
         if self._pet:
@@ -289,9 +356,10 @@ class NamePickerUI(QMainWindow, MainUIForm):
 
     def showEvent(self, event):
         super().showEvent(event)
-        if self._pet is not None and self._pet.isVisible():
-            self._pet.hide_all_ui()
-            self._pet.hide()
+        for pet in self._all_pets():
+            if pet.isVisible():
+                pet.hide_all_ui()
+                pet.hide()
         # 自愈：动画早已结束、按钮却还停在“抽取中…”时，重新显示窗口即恢复
         self._recover_draw_button()
 
@@ -317,9 +385,10 @@ class NamePickerUI(QMainWindow, MainUIForm):
         super().hideEvent(event)
         if self._shutting_down or self._pet is None:
             return
-        if not self._pet.isVisible():
-            self._pet.show()
-        self._pet.raise_()
+        for pet in self._all_pets():
+            if not pet.isVisible():
+                pet.show()
+            pet.raise_()
 
     def shutdown_app(self):
         self._shutting_down = True
@@ -330,11 +399,13 @@ class NamePickerUI(QMainWindow, MainUIForm):
                 self.dismiss_guard.close_silence_window()
         except Exception:
             pass
-        try:
-            if self._pet is not None:
-                self._pet.close()
-        except Exception:
-            pass
+        for pet in self._all_pets():
+            try:
+                pet.hide_all_ui()
+                pet.close()
+            except Exception:
+                logger.exception("关闭桌宠失败")
+        self._pet_clones.clear()
         self._cleanup_threads()
         QApplication.quit()
 

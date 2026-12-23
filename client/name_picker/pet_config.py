@@ -23,7 +23,7 @@
 约定：
 
 - ``appearance``：当前桌宠外观 id（可在右键菜单「外观」中切换）；为空时使用
-  ``pet_actions.json`` 的默认外观。
+  ``pets/pet_actions.json`` 的默认外观。
 
 - ``walk.walk_time_ranges``：桌宠只在这些时间段内散步（``start``/``end`` 用 ``HH:MM``，
   支持跨零点，如 ``22:00`` ~ ``01:00``）；空列表表示不在时间表内散步。

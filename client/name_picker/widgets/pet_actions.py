@@ -1,26 +1,29 @@
 # -*- coding: utf-8 -*-
-"""桌宠动作帧：按外观读取 client/pet_actions.json 里的动作定义并切片播放。
+"""桌宠动作帧：按外观读取 client/pets/pet_actions.json 里的动作定义并切片播放。
 
 每个外观的 ``pet_action`` 指向一张 8 列的动作表（每格 192×208）。动作表的
 行、帧数、帧间隔、菜单文字等全部来自 JSON，不再写死在代码里：
 
-- DeepSeek Chan 的动作表由 pics/All.webp 生成（client/pet_actions.png）；
-- 四个 Q 版宠物直接使用 llm-pet 的 9 行动作表（client/pet_actions_*_chibi.webp），
-  行走也取自同一张表。
+- 六套 Q 版外观使用 llm-pet 的 9 行动作表（client/pets/pet_actions_*_chibi.webp），
+  行走也取自同一张表；动作表与 JSON 都集中在 ``client/pets``。
+- JSON 内的 ``pet_action`` / ``static`` 是相对 ``client/pets`` 的文件名，打包后
+  通过 ``_MEIPASS/pets`` 读取。
 """
 import os
 import math
 import time
+import logging
 
 from PyQt5.QtCore import QObject, QTimer, Qt, pyqtSignal
 from PyQt5.QtGui import QPainter, QPixmap
 from PyQt5.QtWidgets import QWidget
 
-from ..config import ui_path
-from ..pet_appearance import find_action, get_current_appearance
+from ..pet_appearance import find_action, get_current_appearance, pet_asset_path
+
+logger = logging.getLogger(__name__)
 
 CELL_W, CELL_H = 192, 208
-DEFAULT_SHEET_FILE = "pet_actions.png"
+DEFAULT_SHEET_FILE = "pet_actions_deepseek_chibi.webp"
 
 _sheet_cache = {}
 _frames_cache = {}
@@ -33,10 +36,15 @@ def load_action_sheet(appearance=None):
     if not appearance:
         return None
     filename = appearance.get("pet_action") or DEFAULT_SHEET_FILE
-    path = ui_path(filename)
+    path = pet_asset_path(filename)
     if path in _sheet_cache:
         return _sheet_cache[path] or None
     pixmap = QPixmap(path) if os.path.exists(path) else QPixmap()
+    if pixmap.isNull():
+        # WebP 需要 Qt 的 qwebp 图片插件；打包时漏带会在启动日志里留下这条警告。
+        logger.warning(
+            "无法加载桌宠动作表：%s（文件缺失，或 Qt 缺少对应的图片格式插件）", path
+        )
     _sheet_cache[path] = pixmap if not pixmap.isNull() else False
     return _sheet_cache[path] or None
 
@@ -216,8 +224,8 @@ class ActionFish(QWidget):
             idle_spec = find_action(appearance, "idle")
             self._frames = frames_map.get("idle") or []
             interval = idle_spec.get("interval_ms", 180) if idle_spec else 180
-        static_name = (appearance or {}).get("static") or "pet.png"
-        self._fallback = QPixmap(ui_path(static_name))
+        static_name = (appearance or {}).get("static") or ""
+        self._fallback = QPixmap(pet_asset_path(static_name)) if static_name else QPixmap()
         self._index = 0
         self._phase = 0.0
 
