@@ -14,9 +14,10 @@
       "source": "pics/All.webp",           # 原始素材（仅作记录 / 生成用）
       "static": "pet.png",                 # 动作表缺失时的静态兜底图
       "walk": {
-        "svg": "pet_walk.svg",
-        "frames": ["pet_walk_1.png", ...],
-        "frame_ms": 150, "bob_px": 4, "bob_count": 2
+        "row": 6,                          # 朝左的行走行（与动作共用同一张 pet_action 动作表）
+        "right_row": 1,                    # 朝右的行走行；省略时水平镜像 row
+        "frames": 8, "frame_ms": 150,      # 取该行前多少格、每帧毫秒
+        "bob_px": 4, "bob_count": 2        # 可选的步态上下起伏
       },
       "actions": [
         {
@@ -37,6 +38,7 @@
 
 动作字段说明：
 - ``row`` / ``frames`` / ``interval_ms``：动作表里这一动作占哪一行、前多少格、每帧毫秒数。
+- 行走帧同样从 ``pet_action`` 指向的动作表里按行切出，不再使用独立的 SVG / PNG 行走素材。
 - ``menu_label`` / ``menu_active_label``：右键菜单里的文字；开关型动作用 ``toggle: true``。
 - ``block_walk``：动作播放期间不走路；``pause_walk``：动作播放期间忽略散步时间表。
 - ``say`` / ``say_seconds``：触发时随机说一句；``stop_say`` 用于关闭开关型动作。
@@ -140,12 +142,26 @@ def _normalize_action(raw) -> dict:
 
 def _normalize_walk(raw) -> dict:
     raw = raw if isinstance(raw, dict) else {}
-    frames_raw = raw.get("frames")
-    frames = []
-    if isinstance(frames_raw, (list, tuple)):
-        frames = [str(item).strip() for item in frames_raw if str(item).strip()]
+    row = None
+    row_raw = raw.get("row")
+    if row_raw is not None and str(row_raw).strip() != "":
+        row = _as_int(row_raw, None)
+        if row is not None and row < 0:
+            row = None
+    right_row = None
+    right_raw = raw.get("right_row")
+    if right_raw is not None and str(right_raw).strip() != "":
+        right_row = _as_int(right_raw, None)
+        if right_row is not None and right_row < 0:
+            right_row = None
+    frames = max(0, _as_int(raw.get("frames"), 0))
+    if row is None or frames <= 0:
+        row = None
+        right_row = None
+        frames = 0
     return {
-        "svg": str(raw.get("svg") or "").strip(),
+        "row": row,
+        "right_row": right_row,
         "frames": frames,
         "frame_ms": max(5.0, _as_float(raw.get("frame_ms"), 150.0)),
         "bob_px": max(0.0, _as_float(raw.get("bob_px"), 4.0)),
