@@ -10,10 +10,10 @@
       "walk": {
         "right_row": 1,
         "frames": 8,
-        "frame_ms": 80,
-        "frame_order": [7, 2, 0, 4, 5, 1, 3, 6],
+        "frame_ms": 117,
+        "frame_order": [0, 1, 2, 3, 4, 5, 6, 7],
         "stride_px": 168,
-        "speed_factor": 2.4,
+        "speed_factor": 1.8,
         "bob_px": 0,
         "bob_count": 0
       },
@@ -46,7 +46,8 @@
             "嘿嘿，好舒服～",
             "再摸一下嘛～",
             "咕噜咕噜…",
-            "最喜欢你啦～"
+            "最喜欢你啦～",
+            "哦，鲸鲸～"
           ],
           "say_seconds": 3.0,
           "hearts": 5,
@@ -401,10 +402,10 @@
       "walk": {
         "right_row": 1,
         "frames": 8,
-        "frame_ms": 80,
-        "frame_order": [0, 1, 2, 7, 4, 3, 5, 6],
+        "frame_ms": 117,
+        "frame_order": [0, 1, 2, 3, 4, 5, 6, 7],
         "stride_px": 168,
-        "speed_factor": 2.4,
+        "speed_factor": 1.8,
         "bob_px": 0,
         "bob_count": 0
       },
@@ -661,10 +662,10 @@
       "walk": {
         "right_row": 1,
         "frames": 8,
-        "frame_ms": 260,
-        "frame_order": [0, 1, 2, 3],
-        "stride_px": 168,
-        "speed_factor": 1.6,
+        "frame_ms": 175,
+        "frame_order": [0, 1, 2, 3, 4, 5, 6, 7],
+        "stride_px": 336,
+        "speed_factor": 2.4,
         "bob_px": 0,
         "bob_count": 0
       },

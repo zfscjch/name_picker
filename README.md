@@ -9,7 +9,7 @@ Name Picker 是一款用 Python 编写的轻量级桌面工具，专为课堂互
 ## ✨ 功能特性
 
 - **随机点名** — 一键从名单中随机抽取，公平公正。
-- **宠物动画** — 走路与待机、互动动作共用一张 8 列动作表，全部收在 `client/pets/`，不再单独携带 `pet_walk_*.svg` / PNG 走路素材。六套皮肤统一只取干净的朝右行走原画，朝左时水平镜像，不使用原图里带拉伸/残影的左向行。各皮肤再用 `walk.frame_order` 按「落脚 → 支撑脚后移 → 蹬地 → 摆动腿前摆」的人体步态重排原画帧；行走按实际位移推进步态，斜走、加减速与安静模式都不会「滑步」。
+- **宠物动画** — 走路与待机、互动动作共用一张 8 列动作表，全部收在 `client/pets/`，不再单独携带 `pet_walk_*.svg` / PNG 走路素材。六套皮肤统一只取干净的朝右行走原画，朝左时水平镜像。**DeepSeek、Claude、Kimi 的行走行已用 Pillow 真正重建并写回动作表**（工具见 `tools/build_walk_sprites.py`）：前两者恢复一圈连贯的落脚—支撑—蹬地—腾空顺序并降低步频；Kimi 去掉夸张的单腿高抬膝连跳，只用四个大跨步落地姿态按 on-twos（每姿态两帧）构成八帧步行循环。其余皮肤通过 `walk.frame_order` 重排。行走按实际位移推进步态，斜走、加减速与安静模式都不会「滑步」。
 - **多套桌宠外观** — 内置 **DeepSeek 蓝色大肥鱼 / 腾讯混元 / ChatGPT / Claude / Gemini / Kimi** 六套 Q 版外观，外观与各自动作（摸头、招手、跳一下、陪我学习、检查作业……）都定义在 `client/pets/pet_actions.json` 中，右键菜单「🎭 外观」可随时切换；右键菜单中的动作项直接来自 JSON 里当前外观的 `menu_label`。六套 Q 版素材来自 llm-pet（作者 ZipZipPipe），仅限非商业使用，详见 `client/NOTICE-llm-pet.md`。
 - **宠物互动** — 左键抽名、中键摸头；右键可让它跳一下、陪你学习、检查作业，切换「自由散步 / 跟着鼠标 / 原地待机」。宠物空闲时会看向鼠标、悬停会招手打招呼、偶尔自言自语，闲着发呆还会打瞌睡；防拖堂全屏页里也有一条睡觉的大肥鱼。默认开启「🌙 安静模式」：走得更慢、待机动作更缓、更少说话，右键可切回活泼模式。
 - **桌宠克隆** — 右键任意桌宠选择「🧬 克隆桌宠」，会在旁边生成一只同外观的独立桌宠。每个实例可分别通过「🎭 外观」换装，克隆体的选择只保存在自己的内存里，不改写 `pet_actions.json` / `pet_config.json`，也不影响原始桌宠或其他克隆体；克隆体还能继续克隆。克隆体菜单的最后一项是「删除此克隆体」，只移除它自己；原始桌宠的最后一项仍是「退出程序」。克隆体是本次运行的临时实例，重启程序后不会恢复。
@@ -91,7 +91,7 @@ python -m name_picker
 
 - `appearance`：当前桌宠外观的 `id`（对应 `pets/pet_actions.json` 里的外观）；留空或无效时使用 JSON 的 `default`（现为 `deepseek-chibi`）。
 - `walk.walk_time_ranges`：桌宠只在这些时间段内散步，`start` / `end` 为 `HH:MM`，支持跨零点（如 `22:00` ~ `01:00`）；空列表表示不按时间表散步。
-- `walk.walk_speed`：基准移动速度（每 50ms 的像素数，最小 1）。各外观会在 JSON 里用自己的 `speed_factor` 换算成实际步速（Q 版当前为 ×2.4），所以旧配置里的 `walk_speed: 5` 也能得到正常步态。
+- `walk.walk_speed`：基准移动速度（每 50ms 的像素数，最小 1）。各外观会在 JSON 里用自己的 `speed_factor` 换算成实际步速（当前 Q 版为 ×1.8 或 ×2.4，见各皮肤配置），所以旧配置里的 `walk_speed: 5` 也能得到正常步态。
 - `reminders`：区间式用 `start` + `end`，定点式用 `time`；`duration` 为气泡显示秒数。
 - 以上配置文件都属于本机配置（已加入 `.gitignore`），由程序自动维护，删掉后会重新生成（课程表除外，删掉后需重新填写）。
 - 打包后的程序把配置放在程序目录下（PyInstaller 6 的 `_internal` 子目录），升级时会保留用户配置。
@@ -109,9 +109,9 @@ python -m name_picker
       "pet_action": "pet_actions_deepseek_chibi.webp",
       "source": "name_picker_skin/llm-pet/pets/deepseek-chibi/spritesheet.webp",
       "walk": {
-        "right_row": 1, "frames": 8, "frame_ms": 80,
-        "frame_order": [7, 2, 0, 4, 5, 1, 3, 6],
-        "stride_px": 168, "speed_factor": 2.4, "bob_px": 0, "bob_count": 0
+        "right_row": 1, "frames": 8, "frame_ms": 117,
+        "frame_order": [0, 1, 2, 3, 4, 5, 6, 7],
+        "stride_px": 168, "speed_factor": 1.8, "bob_px": 0, "bob_count": 0
       },
       "actions": [
         {"id": "idle", "row": 0, "frames": 6, "interval_ms": 180, "loop": true},
@@ -128,18 +128,18 @@ python -m name_picker
 
 - `pet_action`：动作表文件名，相对于 `client/pets/`（随包后是 `_internal/pets/`）。图片为 8 列、每格 192×208，`row` 指定第几行。`source` 只记录皮肤来源，运行时不读取。
 - `walk.row` 是朝左的原始行走行，`walk.right_row` 是朝右的原始行走行；只写其中一行时，另一方向用它的水平镜像。`walk.frames` 是取该行前多少列。六套内置皮肤的左向原画都有不同程度的肢体不一致、拉伸或残影，因此 JSON 只写干净的 `right_row: 1`，朝左统一由这条原画镜像得到。
-- `walk.frame_order` 是行走帧的播放顺序（0 起，指向从行走行切出的原始帧，原画本身不被改动）。长度必须等于 `walk.frames` 或取其子集，不能越界、重复；省略或非法时退回原始顺序。当前各皮肤的步态顺序：
+- `walk.frame_order` 是行走帧的播放顺序（0 起，指向从行走行切出的帧）。长度必须等于 `walk.frames` 或取其子集，不能越界、重复；省略或非法时退回原始顺序。重建后的 DeepSeek / Claude / Kimi 动作表已经按人体步行周期排好，因此 `frame_order` 恢复为 `[0..7]`；其他皮肤继续用顺序重排：
 
   | 皮肤 | `frame_order` | 说明 |
   |---|---|---|
-  | DeepSeek | `[7, 2, 0, 4, 5, 1, 3, 6]` | 从落脚姿态开始，支撑脚逐帧后移，最后蹬地腾空再回到落脚 |
+  | DeepSeek | `[0, 1, 2, 3, 4, 5, 6, 7]` | **已重建动作表第 1、2 行**；恢复原始一圈落脚→支撑→蹬地→腾空，降低步频 |
   | 腾讯混元 | `[0, 1, 2, 3, 4, 5, 6, 7]` | 原始顺序已是连贯的步态，保留作对照 |
   | ChatGPT | `[0, 4, 1, 7, 2, 6, 3, 5]` | 两组完整的脚掌滚动相（支撑脚由前向后），去掉原顺序中的来回抖动 |
-  | Claude | `[0, 1, 2, 7, 4, 3, 5, 6]` | 落脚→下沉→后蹬→对侧落脚→…平滑相接 |
+  | Claude | `[0, 1, 2, 3, 4, 5, 6, 7]` | **已重建动作表第 1、2 行**；恢复落脚→下沉→后蹬→腾空→对侧落脚的顺序，降低步频 |
   | Gemini | `[0, 2, 6, 4, 1, 5, 7, 3]` | 两组连续的后移支撑与交替落脚 |
-  | Kimi | `[0, 1, 2, 3]` | 只取一组完整的接触→抬腿循环，去掉重复的第二组，避免高抬腿连跳 |
+  | Kimi | `[0, 1, 2, 3, 4, 5, 6, 7]` | **已重建动作表第 1、2 行**；由原始大跨步帧 `0, 2, 4, 6` 按每姿态两帧写回为 `0,0,2,2,4,4,6,6`，去掉夸张抬膝 |
 
-- `walk.stride_px` 是完整步态循环前进的像素数（默认 168），`walk.speed_factor` 把 `walk.walk_speed` 换算成适合这组动作帧的步速（多数 ×2.4；Kimi 取短循环后为 ×1.6，配合 `frame_ms: 260`，步频更接近人走路）。程序按实际移动距离推进帧相位：安静模式、斜走、提速时步伐都跟实际位移同步。没有 `stride_px` 的旧 JSON 仍按 `frame_ms` 定时播放。
+- `walk.stride_px` 是完整步态循环前进的像素数（默认 168），`walk.speed_factor` 把 `walk.walk_speed` 换算成适合这组动作帧的步速。重建后 DeepSeek / Claude 取 `stride_px: 168, speed_factor: 1.8, frame_ms: 117`（约 2.1 步/秒）；Kimi 的 on-twos 循环取 `stride_px: 336, speed_factor: 2.4, frame_ms: 175`（约 2.9 步/秒，安静模式约 1.9 步/秒）。程序按实际移动距离推进帧相位：安静模式、斜走、提速时步伐都跟实际位移同步。没有 `stride_px` 的旧 JSON 仍按 `frame_ms` 定时播放。
 - `static` 是可选的自定义静态兜底图（同样相对 `pets/`），内置六套外观不需要它；动作缺失时会退回待机帧。
 - 带 `menu_label` 的动作会按 JSON 顺序出现在右键菜单里；`toggle: true` 表示开关型动作（如「陪我学习」，`menu_active_label` 是选中后的文字）。
 - `block_walk` / `pause_walk` / `say` / `stop_say` / `hearts` / `jump` / `walk_boost_seconds` 等字段控制动作播放时的行为，详见 `client/name_picker/pet_appearance.py` 顶部说明。
@@ -225,6 +225,10 @@ name_picker/
 │   ├── plugin_window.ui         # Qt Designer 界面文件（插件管理）
 │   ├── plugins_config.json      # 插件启停状态（首次修改后生成）
 │   └── subject_schedule.json    # 课程表：{"学科": [{"weekday": "Mon", "time": "HH:MM-HH:MM"}]}
+├── tools/
+│   └── build_walk_sprites.py    # 用 Pillow 从原始皮肤重建 DeepSeek / Claude / Kimi 行走行
+├── previews/
+│   └── walk_*.gif               # 三套重建步态的循环预览（不随客户端打包）
 ├── .gitignore
 └── LICENSE
 ```
