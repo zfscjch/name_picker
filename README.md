@@ -50,7 +50,7 @@ Name Picker 是一款用 Python 编写的轻量级桌面工具，专为课堂互
 git clone https://github.com/zfscjch/name_picker.git
 cd name_picker
 
-# 2. 安装 GUI 依赖（二选一）
+# 2. 安装依赖
 pip install -r requirements.txt
 
 # 3. 进入客户端目录并启动
