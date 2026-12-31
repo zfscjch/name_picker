@@ -11,6 +11,7 @@ from PyQt5.QtCore import Qt, QTimer, QUrl, QPoint, QT_VERSION_STR, PYQT_VERSION_
 from PyQt5.QtGui import QDesktopServices, QFont, QFontMetrics, QTextCursor
 from PyQt5.QtWidgets import (
     QMainWindow, QMessageBox, QProgressDialog, QListWidgetItem, QApplication, QDialog,
+    QSystemTrayIcon, QMenu, QAction,
 )
 
 from .config import (
@@ -18,6 +19,7 @@ from .config import (
     ensure_default_configs, app_icon, REPORT_ISSUE_URL,
 )
 from .log import log_file_path, resolve_log_dir
+from .menu_style import apply_menu_style
 from .utils import weighted_sample
 from .plugins import PluginManager
 from .updater import UpdateChecker, UpdateDownloader, launch_updater
@@ -85,6 +87,12 @@ class NamePickerUI(QMainWindow, MainUIForm):
         self._pet_clones: List[FishPet] = []
         self._shutting_down = False
 
+        # 桌宠隐藏与系统托盘
+        self._pets_hidden_by_user = False
+        self._tray_icon = None
+        self._tray_menu = None
+        self._tray_toggle_action = None
+
         self.plugin_manager = PluginManager()
         logger.info("插件加载完成：%d 个可用，%d 个失败",
                     len(self.plugin_manager.plugins),
@@ -116,6 +124,7 @@ class NamePickerUI(QMainWindow, MainUIForm):
         self.update_checker.start()
 
         self._init_pet()
+        self._init_tray()
 
         self.dismiss_guard = DismissGuard(self)
         self.dismiss_guard.start()
@@ -284,6 +293,98 @@ class NamePickerUI(QMainWindow, MainUIForm):
         except Exception:
             pass
 
+    # ---------- 桌宠隐藏 / 系统托盘 ----------
+    def _init_tray(self):
+        """创建系统托盘图标：右键菜单只有「隐藏/显示桌宠」与「退出程序」。"""
+        try:
+            tray = QSystemTrayIcon(app_icon(), self)
+            tray.setToolTip("随机点名器 — 桌宠")
+            menu = QMenu(self)
+            apply_menu_style(menu)
+            self._tray_toggle_action = QAction("隐藏桌宠", menu)
+            self._tray_toggle_action.triggered.connect(self.toggle_pets_visibility)
+            menu.addAction(self._tray_toggle_action)
+            menu.addSeparator()
+            act_quit = QAction("退出程序", menu)
+            act_quit.triggered.connect(self.shutdown_app)
+            menu.addAction(act_quit)
+            tray.setContextMenu(menu)
+            tray.activated.connect(self._on_tray_activated)
+            self._tray_menu = menu
+            self._tray_icon = tray
+            self._update_tray_menu()
+            if QSystemTrayIcon.isSystemTrayAvailable():
+                tray.show()
+            else:
+                logger.warning("系统托盘不可用，隐藏桌宠后将显示主窗口")
+        except Exception:
+            logger.exception("初始化系统托盘失败")
+            self._tray_icon = None
+
+    def _any_pet_visible(self) -> bool:
+        return any(pet is not None and pet.isVisible() for pet in self._all_pets())
+
+    def _update_tray_menu(self):
+        if self._tray_toggle_action is not None:
+            self._tray_toggle_action.setText(
+                "隐藏桌宠" if self._any_pet_visible() else "显示桌宠"
+            )
+        # 开机自启时托盘可能晚于本程序就绪，这里补一次显示
+        if (
+            self._tray_icon is not None
+            and not self._tray_icon.isVisible()
+            and QSystemTrayIcon.isSystemTrayAvailable()
+        ):
+            self._tray_icon.show()
+
+    def _on_tray_activated(self, reason):
+        if reason == QSystemTrayIcon.Trigger:
+            # 左键单击托盘图标：在显示 / 隐藏桌宠之间切换
+            self.toggle_pets_visibility()
+
+    def toggle_pets_visibility(self):
+        if self._any_pet_visible():
+            self.hide_all_pets()
+        else:
+            self.show_all_pets()
+
+    def hide_all_pets(self):
+        """隐藏所有桌宠（原始 + 克隆体），只保留系统托盘图标。"""
+        self._pets_hidden_by_user = True
+        for pet in self._all_pets():
+            try:
+                pet.hide_all_ui()
+                pet.hide()
+            except Exception:
+                logger.exception("隐藏桌宠失败")
+        self._update_tray_menu()
+        logger.info("已隐藏桌宠，托盘图标保持可用")
+        if not self._shutting_down and (
+            self._tray_icon is None or not QSystemTrayIcon.isSystemTrayAvailable()
+        ):
+            # 没有托盘时不要把窗口藏到用户找不到的地方
+            self.show()
+            self.raise_()
+            self.activateWindow()
+
+    def show_all_pets(self):
+        """从托盘恢复桌宠显示。"""
+        if self._shutting_down:
+            return
+        self._pets_hidden_by_user = False
+        if self.isVisible():
+            # 主窗口隐藏时由 hideEvent 显示桌宠（与原有切换逻辑一致）
+            self.hide()
+        else:
+            for pet in self._all_pets():
+                try:
+                    if not pet.isVisible():
+                        pet.show()
+                    pet.raise_()
+                except Exception:
+                    logger.exception("显示桌宠失败")
+        self._update_tray_menu()
+
     def _all_pets(self):
         """原始桌宠在前，随后是所有仍在运行的克隆体。"""
         pets = []
@@ -324,6 +425,7 @@ class NamePickerUI(QMainWindow, MainUIForm):
         self._pet_clones.append(clone)
         clone.show()
         clone.raise_()
+        self._update_tray_menu()
         logger.info(
             "创建桌宠克隆体：外观=%s，当前共有 %d 个克隆体",
             appearance_id or "-", len(self._pet_clones),
@@ -347,6 +449,7 @@ class NamePickerUI(QMainWindow, MainUIForm):
         except Exception:
             logger.exception("关闭克隆体窗口失败")
         pet.deleteLater()
+        self._update_tray_menu()
         return True
 
     def _pet_say(self, text, duration=5):
@@ -362,6 +465,7 @@ class NamePickerUI(QMainWindow, MainUIForm):
                 pet.hide()
         # 自愈：动画早已结束、按钮却还停在“抽取中…”时，重新显示窗口即恢复
         self._recover_draw_button()
+        self._update_tray_menu()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -385,14 +489,23 @@ class NamePickerUI(QMainWindow, MainUIForm):
         super().hideEvent(event)
         if self._shutting_down or self._pet is None:
             return
+        if self._pets_hidden_by_user:
+            self._update_tray_menu()
+            return
         for pet in self._all_pets():
             if not pet.isVisible():
                 pet.show()
             pet.raise_()
+        self._update_tray_menu()
 
     def shutdown_app(self):
         self._shutting_down = True
         logger.info("应用退出")
+        try:
+            if self._tray_icon is not None:
+                self._tray_icon.hide()
+        except Exception:
+            pass
         try:
             if getattr(self, "dismiss_guard", None) is not None:
                 self.dismiss_guard.stop()

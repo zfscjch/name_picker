@@ -19,6 +19,7 @@ from ..pet_appearance import (
     get_current_appearance, load_appearance_config, pet_asset_path,
     set_current_appearance,
 )
+from ..menu_style import apply_menu_style
 from ..autostart import set_autostart, is_autostart_enabled, last_error
 from .speech_bubble import SpeechBubble
 from .pet_result import PetResultDialog
@@ -1212,6 +1213,7 @@ class FishPet(QWidget):
     def _build_context_menu(self):
         self._reload_appearance_config()
         menu = QMenu()
+        apply_menu_style(menu)
         enabled = self._interaction_enabled
 
         act_draw = QAction("🎲  随机抽取一次", menu)
@@ -1240,6 +1242,7 @@ class FishPet(QWidget):
         menu.addSeparator()
 
         roam_menu = menu.addMenu("🧭  散步方式")
+        apply_menu_style(roam_menu)
         roam_menu.setEnabled(enabled)
         group = QActionGroup(menu)
         group.setExclusive(True)
@@ -1279,6 +1282,7 @@ class FishPet(QWidget):
         appearances = (self._appearance_config or {}).get("appearances") or []
         if appearances:
             appearance_menu = menu.addMenu("🎭  外观")
+            apply_menu_style(appearance_menu)
             appearance_group = QActionGroup(menu)
             appearance_group.setExclusive(True)
             current_appearance_id = (self._appearance or {}).get("id")
@@ -1317,6 +1321,10 @@ class FishPet(QWidget):
         act_clone.triggered.connect(self._clone_self)
         menu.addAction(act_clone)
 
+        act_hide = QAction("🙈  隐藏桌宠", menu)
+        act_hide.triggered.connect(self._hide_pet)
+        menu.addAction(act_hide)
+
         menu.addSeparator()
 
         if self.is_clone:
@@ -1337,6 +1345,21 @@ class FishPet(QWidget):
             return
         self._do_draw()
 
+    def _ensure_result_dialog(self):
+        """取结果对话框（没有就创建）；对话框非模态，关闭前可以反复复用。"""
+        if self._result_dialog is not None:
+            return self._result_dialog
+        dialog = PetResultDialog()
+        dialog.draw_requested.connect(self._do_draw)
+        dialog.finished.connect(self._on_result_dialog_closed)
+        self._result_dialog = dialog
+        return dialog
+
+    def _on_result_dialog_closed(self, *_args):
+        if self.sender() is self._result_dialog:
+            self._result_dialog = None
+        self._pause_until = time.monotonic() + 0.4
+
     def _do_draw(self):
         self._wake_up(say=False)
         self._touch()
@@ -1347,19 +1370,29 @@ class FishPet(QWidget):
             QMessageBox.critical(None, "抽取失败", f"{type(e).__name__}: {e}")
             return
 
+        msg = None
         if not names:
             if not self.owner.records:
                 msg = "名单还是空的，先去「名单管理」里添加吧～"
             else:
                 msg = "当前所有候选人的权重都是 0，无法抽取。"
-            dialog = PetResultDialog([], None, msg)
-        else:
-            dialog = PetResultDialog(names, plugin_name)
 
-        self._result_dialog = dialog
-        dialog.exec_()
-        self._result_dialog = None
+        # 不阻塞事件循环：对话框弹出后还能点桌宠、点「再抽一次」继续抽；结果在原窗口刷新
+        dialog = self._ensure_result_dialog()
+        dialog.set_result(names, plugin_name, msg)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
         self._pause_until = time.monotonic() + 0.4
+
+    def _hide_pet(self):
+        """隐藏桌宠到系统托盘（原始桌宠与克隆体一起隐藏）。"""
+        hide_all = getattr(self.owner, "hide_all_pets", None)
+        if callable(hide_all):
+            return hide_all()
+        self.hide_all_ui()
+        self.hide()
+        return None
 
     def hide_all_ui(self):
         self._wake_up(say=False)
@@ -1467,4 +1500,11 @@ class FishPet(QWidget):
         self._actions.stop()
         if self._bubble:
             self._bubble.close()
+            self._bubble = None
+        if self._result_dialog is not None:
+            try:
+                self._result_dialog.close()
+            except Exception:
+                pass
+            self._result_dialog = None
         super().closeEvent(event)
