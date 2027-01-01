@@ -2,7 +2,6 @@
 """主界面（抽取）。"""
 import logging
 import os
-import random
 import re
 from typing import List
 
@@ -25,7 +24,10 @@ from .plugins import PluginManager
 from .updater import UpdateChecker, UpdateDownloader, launch_updater
 from .widgets.fish_pet import FishPet
 from .widgets.admin_window import AdminWindow
-from .dismiss import DismissGuard
+from .widgets.draw_animation import CardDrawAnimation, DRAW_ANIMATION_DURATION
+from .dismiss import (
+    DismissGuard, load_dismiss_config, DEFAULT_DRAW_ANIMATION_ENABLED,
+)
 
 MainUIForm, _ = uic.loadUiType(ui_path("main_window.ui"))
 
@@ -63,12 +65,11 @@ class NamePickerUI(QMainWindow, MainUIForm):
         self.history_counts = {}
 
         self._anim_timer = QTimer(self)
-        self._anim_timer.setInterval(70)
+        self._anim_timer.setInterval(16)
         self._anim_timer.timeout.connect(self._anim_tick)
-        self._anim_pool: List[str] = []
         self._anim_final: List[str] = []
         self._anim_ticks = 0
-        self._anim_total_ticks = 26
+        self._card_overlay = None
         # 兜底定时器：动画定时器万一没能收尾（事件循环被占用 / 被意外停掉），
         # 也一定会把按钮从“抽取中…”恢复回来，避免界面卡死。
         self._anim_watchdog = QTimer(self)
@@ -138,7 +139,7 @@ class NamePickerUI(QMainWindow, MainUIForm):
         else:
             try:
                 menu = self.menuBar().addMenu("设置(&S)")
-                menu.addAction("防拖堂设置…").triggered.connect(self.open_settings_dialog)
+                menu.addAction("设置…").triggered.connect(self.open_settings_dialog)
             except Exception:
                 pass
 
@@ -272,7 +273,7 @@ class NamePickerUI(QMainWindow, MainUIForm):
         from .settings_dialog import SettingsDialog
         dlg = SettingsDialog(self)
         if dlg.exec_() == QDialog.Accepted:
-            logger.info("防拖堂设置已更新")
+            logger.info("设置已更新")
             try:
                 self.dismiss_guard.reload_config()
             except Exception:
@@ -471,6 +472,8 @@ class NamePickerUI(QMainWindow, MainUIForm):
         super().resizeEvent(event)
         # 窗口大小变化后重新排版结果，保证名字始终完整可见
         if self._anim_timer.isActive():
+            if self._card_overlay is not None:
+                self._card_overlay.sync_geometry()
             return
         text = self.display.toPlainText()
         if text.strip():
@@ -527,6 +530,7 @@ class NamePickerUI(QMainWindow, MainUIForm):
             self._anim_timer.stop()
         if self._anim_watchdog.isActive():
             self._anim_watchdog.stop()
+        self._dispose_card_overlay()
         # 兜底：动画定时器被停掉后按钮不能留在“抽取中…”，否则界面再也抽不了
         if not self.draw_btn.isEnabled():
             self.draw_btn.setEnabled(True)
@@ -856,7 +860,11 @@ class NamePickerUI(QMainWindow, MainUIForm):
             mode, scope_groups, len(available), len(result),
             used_plugin or "无",
         )
-        self._start_animation([n for n, _ in available], result)
+        if self._draw_animation_enabled():
+            self._start_animation(result)
+        else:
+            # “开启动画”关闭时直接展示结果；桌宠快捷抽取始终不经过这里
+            self._apply_draw_result(result)
 
     def _pick_with_plugins(self, plugin_candidates, k, mode, scope_groups):
         if not plugin_candidates:
@@ -978,43 +986,69 @@ class NamePickerUI(QMainWindow, MainUIForm):
         self._scroll_display_to_top()
 
     # ---------- 抽取动画 ----------
-    def _start_animation(self, names_pool: List[str], final_result: List[str]):
-        self._anim_pool = names_pool
-        self._anim_final = final_result
+    def _draw_animation_enabled(self) -> bool:
+        """主窗口抽取是否播放动画；每次抽取都重新读取，设置修改后立即生效。"""
+        try:
+            return bool(load_dismiss_config().get(
+                "draw_animation_enabled", DEFAULT_DRAW_ANIMATION_ENABLED,
+            ))
+        except Exception:
+            logger.exception("读取“开启动画”设置失败，按默认开启处理")
+            return DEFAULT_DRAW_ANIMATION_ENABLED
+
+    def _dispose_card_overlay(self):
+        overlay = getattr(self, "_card_overlay", None)
+        self._card_overlay = None
+        if overlay is not None:
+            try:
+                overlay.hide()
+                overlay.deleteLater()
+            except RuntimeError:
+                pass
+
+    def _start_animation(self, final_result: List[str]):
+        self._anim_final = list(final_result)
         self._anim_ticks = 0
         self.display.clear()
         self._apply_display_style("\n".join(final_result))
+
+        self._dispose_card_overlay()
+        overlay = CardDrawAnimation(self.display.viewport(), final_result)
+        self._card_overlay = overlay
+        overlay.start()
+        overlay.update()
+
         self.draw_btn.setEnabled(False)
         self.draw_btn.setText("抽取中…")
         self._anim_timer.start()
-        # 动画理论耗时 26×70ms，多给一点余量后强制收尾
-        self._anim_watchdog.start(
-            self._anim_timer.interval() * (self._anim_total_ticks + 12)
-        )
+        # 动画理论时长之外再多给 1 秒余量，应对界面卡顿后强制收尾
+        self._anim_watchdog.start(int(DRAW_ANIMATION_DURATION * 1000) + 1000)
 
     def _anim_tick(self):
         self._anim_ticks += 1
-        k = len(self._anim_final)
-        if self._anim_ticks >= self._anim_total_ticks:
+        overlay = self._card_overlay
+        if overlay is None:
             self._finish_animation()
             return
-        if k == 1:
-            self._set_display_text(random.choice(self._anim_pool))
-        else:
-            picks = random.sample(self._anim_pool, min(k, len(self._anim_pool)))
-            self._set_display_text("\n".join(picks))
+        overlay.update()
+        if overlay.is_finished():
+            self._finish_animation()
+
+    def _apply_draw_result(self, final_result: List[str]):
+        """把正式结果写进结果区并更新标题（有动画 / 无动画共用）。"""
+        self._set_display_text("\n".join(final_result))
+        title = self._base_title or "随机点名器"
+        if self._last_plugin:
+            title = f"{title} — 插件：{self._last_plugin}"
+        self.setWindowTitle(title)
 
     def _finish_animation(self):
         """结束动画并恢复按钮；无论显示环节是否出错都不能把界面卡在“抽取中…”。"""
         self._anim_watchdog.stop()
         self._anim_timer.stop()
-        self._anim_ticks = self._anim_total_ticks
+        self._dispose_card_overlay()
         try:
-            self._set_display_text("\n".join(self._anim_final))
-            title = self._base_title or "随机点名器"
-            if self._last_plugin:
-                title = f"{title} — 插件：{self._last_plugin}"
-            self.setWindowTitle(title)
+            self._apply_draw_result(self._anim_final)
         finally:
             self.draw_btn.setEnabled(True)
             self.draw_btn.setText("开始抽取")

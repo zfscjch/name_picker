@@ -380,7 +380,7 @@ QMenu::separator { height: 1px; background-color: #e3eaf3; margin: 4px 10px; }</
   </widget>
   <action name="actionDismissSettings">
    <property name="text">
-    <string>防拖堂设置…</string>
+    <string>设置…</string>
    </property>
   </action>
   <action name="actionPluginManager">

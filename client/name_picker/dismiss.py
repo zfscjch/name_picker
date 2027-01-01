@@ -20,6 +20,8 @@
     wer    —— 模拟进程异常，弹出“Windows 正在向 Microsoft 报告问题”。
   kill_presentation_processes 控制是否结束演示进程（默认开启）：
     window / bsod 在关闭界面后结束；wer 在弹出时结束。
+- draw_animation_enabled 是主窗口抽取动画开关（默认开启），存放在同一份
+  dismiss_config.json；仅影响主窗口抽取，桌宠快捷抽取不播放该动画。
 """
 import json
 import logging
@@ -63,6 +65,9 @@ MAX_DELAY_MINUTES = 120
 # 防拖堂界面关闭后是否结束演示进程（WER 在弹出时结束）
 DEFAULT_KILL_PRESENTATION_PROCESSES = True
 
+# 主窗口抽取时是否播放抽卡翻牌动画（桌宠快捷抽取不经过该开关）
+DEFAULT_DRAW_ANIMATION_ENABLED = True
+
 # 取消快捷键（延迟等待期间取消防拖堂弹窗），固定为 Ctrl+Shift+C
 CANCEL_HOTKEY = DEFAULT_CANCEL_HOTKEY
 
@@ -94,6 +99,7 @@ DEFAULT_DISMISS_CONFIG = {
     "delay_minutes": DEFAULT_DELAY_MINUTES,  # 下课后延迟多少分钟再显示
     "subject_dismiss_enabled": [],   # 下课时启用防拖堂的学科（需出现在课程表中）
     "kill_presentation_processes": DEFAULT_KILL_PRESENTATION_PROCESSES,
+    "draw_animation_enabled": DEFAULT_DRAW_ANIMATION_ENABLED,
 }
 
 STARTUP_GRACE_SECONDS = 300
@@ -162,6 +168,7 @@ def default_dismiss_config() -> dict:
         "delay_minutes": DEFAULT_DELAY_MINUTES,
         "subject_dismiss_enabled": [],
         "kill_presentation_processes": DEFAULT_KILL_PRESENTATION_PROCESSES,
+        "draw_animation_enabled": DEFAULT_DRAW_ANIMATION_ENABLED,
     }
 
 
@@ -254,6 +261,10 @@ def load_dismiss_config() -> dict:
         cfg["kill_presentation_processes"] = _as_bool(
             data["kill_presentation_processes"],
             DEFAULT_KILL_PRESENTATION_PROCESSES,
+        )
+    if "draw_animation_enabled" in data:
+        cfg["draw_animation_enabled"] = _as_bool(
+            data["draw_animation_enabled"], DEFAULT_DRAW_ANIMATION_ENABLED,
         )
 
     # ---- 下课后的默认行为 window / bsod / wer ----

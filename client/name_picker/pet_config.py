@@ -13,6 +13,13 @@
       ...
     ]
   },
+  "physics": {
+    "enabled": true,
+    "gravity": 2200,
+    "restitution": 0.45,
+    "air_drag": 0.15,
+    "friction": 6
+  },
   "reminders": [
     {"start": "08:00", "end": "09:20", "text": "早上好！", "duration": 6},
     {"time": "14:00", "text": "下午上课啦", "duration": 6}
@@ -28,6 +35,10 @@
 - ``walk.walk_time_ranges``：桌宠只在这些时间段内散步（``start``/``end`` 用 ``HH:MM``，
   支持跨零点，如 ``22:00`` ~ ``01:00``）；空列表表示不在时间表内散步。
 - ``walk.walk_speed``：每 50ms 移动的像素数（最小 1）。
+- ``physics``：拖拽松手后的物理效果。``enabled`` 为总开关；``gravity`` 是重力
+  加速度（像素/秒²）；``restitution`` 是反弹系数（0~0.95）；``air_drag`` 是空气
+  阻力系数（每秒）；``friction`` 是地面摩擦系数（每秒）。未填写的字段使用默认值，
+  旧配置没有这一段时自动启用默认物理参数。
 - ``reminders``：桌宠气泡提醒。区间式用 ``start`` + ``end``，定点式用 ``time``；
   ``duration`` 为气泡显示秒数（默认 5）。
 
@@ -90,12 +101,21 @@ DEFAULT_REMINDERS = [
     },
 ]
 
+DEFAULT_PHYSICS = {
+    "enabled": True,
+    "gravity": 2200.0,
+    "restitution": 0.45,
+    "air_drag": 0.15,
+    "friction": 6.0,
+}
+
 DEFAULT_PET_CONFIG = {
     "appearance": "",
     "walk": {
         "walk_speed": DEFAULT_WALK_SPEED,
         "walk_time_ranges": DEFAULT_WALK_TIME_RANGES,
     },
+    "physics": DEFAULT_PHYSICS,
     "reminders": DEFAULT_REMINDERS,
 }
 
@@ -110,6 +130,30 @@ def default_pet_config() -> dict:
 # ---------- 各字段规范化 ----------
 def _as_text(value) -> str:
     return str(value).strip() if value is not None else ""
+
+
+def _as_bool(value, default=True) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ("1", "true", "yes", "on"):
+            return True
+        if text in ("0", "false", "no", "off", ""):
+            return False
+    return default
+
+
+def _bounded_float(value, default, low, high) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return float(default)
+    if number != number:  # NaN
+        return float(default)
+    return min(max(number, float(low)), float(high))
 
 
 def _normalize_walk_ranges(raw):
@@ -185,6 +229,27 @@ def _normalize_walk(raw) -> dict:
     return walk
 
 
+def _normalize_physics(raw) -> dict:
+    """整理 physics 段；缺失或非法的字段用默认值补齐并限制在安全范围内。"""
+    physics = copy.deepcopy(DEFAULT_PHYSICS)
+    if not isinstance(raw, dict):
+        return physics
+    physics["enabled"] = _as_bool(raw.get("enabled"), DEFAULT_PHYSICS["enabled"])
+    physics["gravity"] = _bounded_float(
+        raw.get("gravity"), DEFAULT_PHYSICS["gravity"], 200.0, 6000.0,
+    )
+    physics["restitution"] = _bounded_float(
+        raw.get("restitution"), DEFAULT_PHYSICS["restitution"], 0.0, 0.95,
+    )
+    physics["air_drag"] = _bounded_float(
+        raw.get("air_drag"), DEFAULT_PHYSICS["air_drag"], 0.0, 5.0,
+    )
+    physics["friction"] = _bounded_float(
+        raw.get("friction"), DEFAULT_PHYSICS["friction"], 0.0, 30.0,
+    )
+    return physics
+
+
 def _normalize_config(data: dict) -> dict:
     """把任意历史格式的配置整理成标准结构。"""
     walk_raw = data.get("walk")
@@ -199,6 +264,7 @@ def _normalize_config(data: dict) -> dict:
     return {
         "appearance": _as_text(data.get("appearance")),
         "walk": _normalize_walk(walk_raw),
+        "physics": _normalize_physics(data.get("physics")),
         "reminders": (
             copy.deepcopy(DEFAULT_REMINDERS) if reminders is None else reminders
         ),

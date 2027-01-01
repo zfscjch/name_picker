@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""设置对话框：防拖堂开关、按星期分组的下课时间、按学科防拖堂（课程表 JSON）、
-要检测/结束的演示进程、下课后的默认行为（保持安静页 / 模拟蓝屏 / 模拟进程异常）
-与延迟分钟数。"""
+"""设置对话框：主窗口“开启动画”开关、防拖堂开关、按星期分组的下课时间、
+按学科防拖堂（课程表 JSON）、要检测/结束的演示进程、下课后的默认行为
+（保持安静页 / 模拟蓝屏 / 模拟进程异常）与延迟分钟数。"""
 import json
 import logging
 import os
@@ -15,6 +15,7 @@ from .dismiss import (
     load_dismiss_config, save_dismiss_config, parse_time,
     DEFAULT_PRESENTATION_PROCESSES, DEFAULT_DELAY_MINUTES,
     DEFAULT_KILL_PRESENTATION_PROCESSES,
+    DEFAULT_DRAW_ANIMATION_ENABLED,
     BEHAVIOR_WINDOW, BEHAVIOR_BSOD, BEHAVIOR_WER,
     SUBJECT_SCHEDULE_PATH, load_subject_schedule_text, save_subject_schedule,
     normalize_subject_schedule, validate_subject_schedule,
@@ -72,6 +73,13 @@ class SettingsDialog(QDialog, SettingsUIForm):
         groups = cfg.get("dismiss_times") or {}
 
         self.enable_cb.setChecked(bool(cfg.get("enabled", True)))
+
+        # 主窗口抽取的抽卡动画开关（桌宠快捷抽取不播放动画）
+        animation_cb = getattr(self, "animation_cb", None)
+        if animation_cb is not None:
+            animation_cb.setChecked(bool(cfg.get(
+                "draw_animation_enabled", DEFAULT_DRAW_ANIMATION_ENABLED,
+            )))
 
         group_a = groups.get("group_a") or {}
         group_b = groups.get("group_b") or {}
@@ -289,6 +297,12 @@ class SettingsDialog(QDialog, SettingsUIForm):
         spin = getattr(self, "delay_spin", None)
         cfg["delay_minutes"] = int(spin.value()) if spin is not None else DEFAULT_DELAY_MINUTES
 
+        animation_cb = getattr(self, "animation_cb", None)
+        cfg["draw_animation_enabled"] = (
+            bool(animation_cb.isChecked()) if animation_cb is not None
+            else DEFAULT_DRAW_ANIMATION_ENABLED
+        )
+
         # 按学科防拖堂：课程表写入 subject_schedule.json，勾选学科写入 dismiss_config
         if schedule or os.path.exists(SUBJECT_SCHEDULE_PATH):
             if not save_subject_schedule(schedule):
@@ -306,8 +320,8 @@ class SettingsDialog(QDialog, SettingsUIForm):
             QMessageBox.warning(self, "提示", "保存设置失败。")
             return
         logger.info(
-            "保存防拖堂设置：enabled=%s behavior=%s delay=%s 分钟 学科=%s",
+            "保存设置：enabled=%s behavior=%s delay=%s 分钟 学科=%s 动画=%s",
             cfg.get("enabled"), cfg.get("behavior"), cfg.get("delay_minutes"),
-            checked_subjects,
+            checked_subjects, cfg.get("draw_animation_enabled"),
         )
         self.accept()

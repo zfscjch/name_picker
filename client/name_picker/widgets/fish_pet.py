@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""大肥鱼桌宠：点击抽名、自由散步、摸头喂食、气泡提醒、右键菜单。"""
+"""大肥鱼桌宠：点击抽名、自由散步、拖拽抛掷物理、气泡提醒、庆祝生日与右键菜单。"""
 import os
 import math
 import time
 import random
 import datetime
+import logging
 from datetime import datetime as dt  # 用于 dt.now()
 
 from PyQt5.QtCore import Qt, QTimer, QPoint, QPointF, QRect, QElapsedTimer
@@ -14,7 +15,7 @@ from PyQt5.QtWidgets import (
 )
 
 from ..config import PET_SIZE_RATIO, PET_SIZE_MIN, PET_SIZE_MAX
-from ..pet_config import load_pet_config
+from ..pet_config import load_pet_config, save_pet_config, DEFAULT_PHYSICS
 from ..pet_appearance import (
     get_current_appearance, load_appearance_config, pet_asset_path,
     set_current_appearance,
@@ -23,10 +24,14 @@ from ..menu_style import apply_menu_style
 from ..autostart import set_autostart, is_autostart_enabled, last_error
 from .speech_bubble import SpeechBubble
 from .pet_result import PetResultDialog
+from .pet_physics import PhysicsBody, PhysicsWorld
+from .pet_birthday import BirthdayEffect
 from .pet_actions import (
     ActionPlayer, CELL_H, CELL_W, action_intervals, load_action_frames,
     load_action_sheet,
 )
+
+logger = logging.getLogger(__name__)
 
 # 行走动画的默认节奏（pets/pet_actions.json 的 walk 段未指定时使用）
 WALK_FRAME_MS = 150
@@ -236,6 +241,20 @@ class FishPet(QWidget):
         self._pause_until = 0.0
         self._follow_resting = False
 
+        # 拖拽松手后的物理状态；正常散步不经过物理引擎，仍按原散步逻辑运行
+        self._physics_active = False
+        self._physics_enabled = True
+        self._physics_gravity = float(DEFAULT_PHYSICS["gravity"])
+        self._physics_restitution = float(DEFAULT_PHYSICS["restitution"])
+        self._physics_air_drag = float(DEFAULT_PHYSICS["air_drag"])
+        self._physics_friction = float(DEFAULT_PHYSICS["friction"])
+        self._physics_world = None
+        self._physics_body = None
+        self._drag_samples = []
+        self._physics_clock = QElapsedTimer()
+        self._physics_last_ms = 0
+        self._load_physics_config()
+
         # 4. 互动 / 特效状态
         self._interaction_enabled = True
         self._calm = True          # 默认安静一点，避免平时太活跃
@@ -256,6 +275,8 @@ class FishPet(QWidget):
         self._result_dialog = None
         self._last_triggered = set()
         self._last_day = -1
+        self._birthday = BirthdayEffect()
+        self._birthday_running = False
 
         # 5. 定时器
         self._anim = QTimer(self)
@@ -267,6 +288,11 @@ class FishPet(QWidget):
         self._walk_timer.setTimerType(Qt.PreciseTimer)
         self._walk_timer.setInterval(16)  # ≈60fps，帧间补间才顺
         self._walk_timer.timeout.connect(self._on_walk_tick)
+
+        self._physics_timer = QTimer(self)
+        self._physics_timer.setTimerType(Qt.PreciseTimer)
+        self._physics_timer.setInterval(16)
+        self._physics_timer.timeout.connect(self._on_physics_tick)
 
         self._fx_timer = QTimer(self)
         self._fx_timer.setTimerType(Qt.PreciseTimer)
@@ -397,6 +423,22 @@ class FishPet(QWidget):
         self._check_walk_schedule()
         self._say(f"现在是{appearance.get('name') or appearance_id}啦～", 2.5)
 
+    # ---------- 物理引擎配置 ----------
+    def _load_physics_config(self):
+        """读取 pet_config.json 的 physics 段；个别字段异常时退回内置默认值。"""
+        try:
+            raw = load_pet_config().get("physics")
+        except Exception:
+            raw = None
+        raw = raw if isinstance(raw, dict) else {}
+        self._physics_enabled = bool(raw.get("enabled", DEFAULT_PHYSICS["enabled"]))
+        self._physics_gravity = float(raw.get("gravity", DEFAULT_PHYSICS["gravity"]))
+        self._physics_restitution = float(
+            raw.get("restitution", DEFAULT_PHYSICS["restitution"])
+        )
+        self._physics_air_drag = float(raw.get("air_drag", DEFAULT_PHYSICS["air_drag"]))
+        self._physics_friction = float(raw.get("friction", DEFAULT_PHYSICS["friction"]))
+
     # ---------- 行走：时间表与模式 ----------
     def _load_walk_config(self):
         """读取 pet_config.json 的 walk 段，返回时间范围列表。
@@ -416,6 +458,10 @@ class FishPet(QWidget):
 
     def _walk_allowed(self, time_ranges) -> bool:
         if not self._interaction_enabled or not self.isVisible():
+            return False
+        if self._physics_active:
+            return False
+        if self._birthday_running:
             return False
         if self._walk_mode == WALK_MODE_STILL:
             return False
@@ -445,6 +491,8 @@ class FishPet(QWidget):
         return False
 
     def _check_walk_schedule(self):
+        if self._physics_active:
+            return
         time_ranges = self._load_walk_config()
         if self._walk_allowed(time_ranges):
             if not self._is_walking:
@@ -453,6 +501,8 @@ class FishPet(QWidget):
             self._stop_walking()
 
     def _start_walking(self):
+        if self._physics_active or self._birthday_running:
+            return
         self._wake_up(say=False)
         self._actions.stop()
         self._is_walking = True
@@ -618,6 +668,8 @@ class FishPet(QWidget):
             return
 
     def _on_walk_tick(self):
+        if self._physics_active:
+            return
         now_ms = self._walk_clock.elapsed()
         dt = now_ms - self._walk_last_ms
         self._walk_last_ms = now_ms
@@ -687,7 +739,13 @@ class FishPet(QWidget):
         self.update()
 
     def _maybe_sleep(self):
-        if self._sleeping or not self._interaction_enabled or not self.isVisible():
+        if (
+            self._physics_active
+            or self._birthday_running
+            or self._sleeping
+            or not self._interaction_enabled
+            or not self.isVisible()
+        ):
             return
         if self._dragging or self._result_dialog is not None or self._is_walking:
             return
@@ -775,6 +833,24 @@ class FishPet(QWidget):
             self._say("好耶，活泼起来！", 2.5)
         self.update()
 
+    # ---------- 庆祝生日 ----------
+    def _celebrate_birthday(self):
+        """右键菜单「庆祝生日」：彩带、气球、蛋糕蜡烛与祝福气泡。"""
+        if not self._interaction_enabled:
+            return
+        self._wake_up(say=False)
+        self._touch()
+        if self._physics_active:
+            self._cancel_physics()
+        self._stop_walking()
+        self._birthday.start()
+        self._birthday_running = True
+        self._run_action_by_id("wave")
+        self._spawn_hearts(7)
+        self.jump(18.0, 0.7)
+        self.show_bubble("生日快乐！🎂 愿你每天都开开心心、愿望成真～", 5.5)
+        self.update()
+
     def _begin_leg(self):
         """立刻迈出下一步：漫步先抽一个目标点，跟随则直接追鼠标。"""
         self._walk_frame_pos = 0.0
@@ -785,6 +861,8 @@ class FishPet(QWidget):
     def _set_walk_mode(self, mode):
         self._wake_up(say=False)
         self._touch()
+        if mode == WALK_MODE_STILL:
+            self._cancel_physics()
         if mode != WALK_MODE_STILL and self._current_action_spec().get("pause_walk"):
             self._actions.stop()
         self._walk_mode = mode
@@ -804,6 +882,8 @@ class FishPet(QWidget):
     def _walk_now(self):
         self._wake_up(say=False)
         self._touch()
+        if self._physics_active:
+            self._cancel_physics()
         if self._current_action_spec().get("pause_walk"):
             self._actions.stop()
         if self._walk_mode == WALK_MODE_STILL:
@@ -814,7 +894,7 @@ class FishPet(QWidget):
             self._begin_leg()
         self._say("走两步～", 2.5)
 
-    def _finish_drag(self):
+    def _finish_drag(self, throw_velocity=None):
         self._touch()
         screen = QApplication.primaryScreen().availableGeometry()
         self._walk_x = float(self.x())
@@ -823,10 +903,165 @@ class FishPet(QWidget):
         self._target = None
         self._is_moving = False
         self._pause_until = time.monotonic() + 0.6
+        if self._physics_enabled:
+            vx, vy = throw_velocity or (0.0, 0.0)
+            self._start_physics(vx, vy)
         now = time.monotonic()
         if now >= self._drop_cooldown_until and random.random() < 0.35:
             self._drop_cooldown_until = now + 30.0
             self._say(random.choice(DROP_LINES), 3.0)
+
+    # ---------- 物理引擎：拖拽速度、抛掷、重力与反弹 ----------
+    def _record_drag_sample(self, now, pos):
+        """记录最近一小段时间的鼠标轨迹，松手时据此估算抛掷速度。"""
+        self._drag_samples.append((now, float(pos.x()), float(pos.y())))
+        cutoff = now - 0.12
+        while len(self._drag_samples) > 2 and self._drag_samples[0][0] < cutoff:
+            self._drag_samples.pop(0)
+        if len(self._drag_samples) > 14:
+            del self._drag_samples[:-14]
+
+    def _drag_release_velocity(self):
+        """返回松手瞬间的 (vx, vy)，单位像素/秒；鼠标停住后再松手则为 0。"""
+        if len(self._drag_samples) < 2:
+            return 0.0, 0.0
+        now = time.monotonic()
+        newest = self._drag_samples[-1]
+        if now - newest[0] > 0.08:
+            return 0.0, 0.0
+        cutoff = now - 0.12
+        samples = [s for s in self._drag_samples if s[0] >= cutoff]
+        if len(samples) < 2:
+            return 0.0, 0.0
+        first, last = samples[0], samples[-1]
+        dt = last[0] - first[0]
+        if dt <= 0.004:
+            return 0.0, 0.0
+        vx = (last[1] - first[1]) / dt
+        vy = (last[2] - first[2]) / dt
+        speed = math.hypot(vx, vy)
+        if speed < 35.0:
+            return 0.0, 0.0
+        max_speed = 2600.0
+        if speed > max_speed:
+            scale = max_speed / speed
+            vx *= scale
+            vy *= scale
+        return vx, vy
+
+    def _start_physics(self, vx=0.0, vy=0.0):
+        """松手后让桌宠成为刚体：继承抛掷速度，受重力并在屏幕边缘反弹。"""
+        if not self._physics_enabled:
+            return
+        self._stop_walking()
+        self._is_moving = False
+        screen = QApplication.primaryScreen().availableGeometry()
+        self._walk_x = float(self.x())
+        self._walk_y = float(self.y())
+        self._sync_position(screen)
+
+        world = PhysicsWorld(
+            screen.left(), screen.top(), screen.right(), screen.bottom(),
+            gravity=self._physics_gravity,
+        )
+        body = PhysicsBody(
+            self._walk_x, self._walk_y, self.width(), self.height(),
+            vx=vx, vy=vy,
+            restitution=self._physics_restitution,
+            gravity_scale=1.0,
+            air_drag=self._physics_air_drag,
+            friction=self._physics_friction,
+        )
+        world.add_body(body)
+        self._physics_world = world
+        self._physics_body = body
+        self._physics_active = True
+        self._target = None
+        self._physics_clock.start()
+        self._physics_last_ms = 0
+        self._physics_timer.start()
+        self.update()
+
+    def _on_physics_tick(self):
+        if (
+            not self._physics_active
+            or self._physics_body is None
+            or self._physics_world is None
+        ):
+            self._physics_timer.stop()
+            return
+        now_ms = self._physics_clock.elapsed()
+        dt = max(0.0, min((now_ms - self._physics_last_ms) / 1000.0, 0.1))
+        self._physics_last_ms = now_ms
+
+        screen = QApplication.primaryScreen().availableGeometry()
+        body = self._physics_body
+        world = self._physics_world
+        world.set_bounds(screen.left(), screen.top(), screen.right(), screen.bottom())
+        if dt > 0.0:
+            world.step(dt)
+
+        # 横向速度决定面向，抛出去时不会一直保持旧朝向
+        if abs(body.vx) > 35.0:
+            self._facing = 1 if body.vx > 0 else -1
+        self._walk_x = float(body.x)
+        self._walk_y = float(body.y)
+        self._sync_position(screen)
+        body.x = self._walk_x
+        body.y = self._walk_y
+        self.update()
+        if body.sleeping:
+            self._end_physics()
+
+    def _end_physics(self):
+        """刚体静止后回到桌宠原本的散步时间表。"""
+        self._physics_timer.stop()
+        self._physics_active = False
+        self._physics_world = None
+        self._physics_body = None
+        self._walk_x = float(self.x())
+        self._walk_y = float(self.y())
+        self._target = None
+        self._is_moving = False
+        self._pause_until = time.monotonic() + 0.35
+        self._walk_frame_pos = 0.0
+        self.update()
+        if self._interaction_enabled and not self._dragging:
+            self._check_walk_schedule()
+
+    def _cancel_physics(self):
+        """立即停止物理（开始拖拽、隐藏、禁用交互或退出时调用）。"""
+        self._physics_timer.stop()
+        self._physics_active = False
+        self._physics_world = None
+        self._physics_body = None
+        self._walk_x = float(self.x())
+        self._walk_y = float(self.y())
+
+    def _set_physics_enabled(self, enabled):
+        was_active = self._physics_active
+        self._physics_enabled = bool(enabled)
+        if not self._physics_enabled:
+            self._cancel_physics()
+            if was_active and self._interaction_enabled:
+                self._check_walk_schedule()
+        try:
+            cfg = load_pet_config()
+            physics = cfg.get("physics")
+            if not isinstance(physics, dict):
+                physics = {}
+                cfg["physics"] = physics
+            physics["enabled"] = bool(enabled)
+            if not save_pet_config(cfg):
+                logger.warning("保存物理引擎开关失败")
+        except Exception:
+            logger.exception("保存物理引擎开关失败")
+        if self._interaction_enabled:
+            self._say(
+                "物理引擎已开启，拖我起来抛一抛吧～" if enabled else "物理引擎已关闭～",
+                2.5,
+            )
+        self.update()
 
     # ---------- 特效：跳跃 / 爱心 ----------
     def jump(self, peak=16.0, duration=0.55):
@@ -868,8 +1103,15 @@ class FishPet(QWidget):
             self._hearts = [h for h in self._hearts if now - h["born"] < h["life"]]
         if self._jump_started is not None and now - self._jump_started >= self._jump_duration:
             self._jump_started = None
+        if self._birthday_running and not self._birthday.is_active(now):
+            self._birthday_running = False
+            self._check_walk_schedule()
         self.update()
-        if self._jump_started is None and not self._hearts:
+        if (
+            self._jump_started is None
+            and not self._hearts
+            and not self._birthday.is_active(now)
+        ):
             self._fx_timer.stop()
 
     def _paint_hearts(self, painter):
@@ -1092,6 +1334,9 @@ class FishPet(QWidget):
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
 
+        # 气球与彩旗在桌宠身后；彩带和蛋糕在桌宠身前（由 pet_birthday 绘制）
+        self._birthday.paint_backdrop(painter, self.width(), self.height())
+
         offset = self._jump_offset()
         action_frame = self._actions.current()
         if self._actions.name and action_frame is not None:
@@ -1111,6 +1356,7 @@ class FishPet(QWidget):
             offset += int(math.sin(self._phase) * (1 if self._calm else 4))
             self._paint_idle(painter, offset)
         self._paint_hearts(painter)
+        self._birthday.paint(painter, self.width(), self.height())
 
         painter.end()
 
@@ -1173,6 +1419,10 @@ class FishPet(QWidget):
         if event.button() == Qt.LeftButton:
             self._wake_up(say=False)
             self._touch()
+            if self._physics_active:
+                self._cancel_physics()
+            self._drag_samples = []
+            self._record_drag_sample(time.monotonic(), event.globalPos())
             self._press_pos = event.globalPos()
             self._drag_offset = self.pos()
             self._dragging = False
@@ -1180,6 +1430,7 @@ class FishPet(QWidget):
     def mouseMoveEvent(self, event):
         if not (event.buttons() & Qt.LeftButton) or self._press_pos is None:
             return
+        self._record_drag_sample(time.monotonic(), event.globalPos())
         delta = event.globalPos() - self._press_pos
         if not self._dragging and delta.manhattanLength() > 6:
             self._dragging = True
@@ -1194,11 +1445,13 @@ class FishPet(QWidget):
         if event.button() != Qt.LeftButton:
             return
         was_drag = self._dragging
+        velocity = self._drag_release_velocity() if was_drag else (0.0, 0.0)
+        self._drag_samples = []
         self._press_pos = None
         self._drag_offset = None
         self._dragging = False
         if was_drag:
-            self._finish_drag()
+            self._finish_drag(velocity)
             return
         if self.rect().contains(event.pos()):
             self._on_click()
@@ -1220,6 +1473,11 @@ class FishPet(QWidget):
         act_draw.setEnabled(enabled)
         act_draw.triggered.connect(self._do_draw)
         menu.addAction(act_draw)
+
+        act_birthday = QAction("🎂  庆祝生日", menu)
+        act_birthday.setEnabled(enabled)
+        act_birthday.triggered.connect(self._celebrate_birthday)
+        menu.addAction(act_birthday)
 
         menu.addSeparator()
 
@@ -1277,6 +1535,13 @@ class FishPet(QWidget):
         act_calm.setEnabled(enabled)
         act_calm.toggled.connect(self._set_calm)
         menu.addAction(act_calm)
+
+        act_physics = QAction("🧲  物理引擎（重力 / 抛掷）", menu)
+        act_physics.setCheckable(True)
+        act_physics.setChecked(self._physics_enabled)
+        act_physics.setEnabled(enabled)
+        act_physics.triggered.connect(self._set_physics_enabled)
+        menu.addAction(act_physics)
 
         # 外观切换（外观列表来自 pet_actions.json）
         appearances = (self._appearance_config or {}).get("appearances") or []
@@ -1344,6 +1609,8 @@ class FishPet(QWidget):
         if not self._interaction_enabled:
             return
         self._do_draw()
+        # 若点击打断了正在下落的物理状态，抽完这一次后按原时间表恢复散步
+        self._check_walk_schedule()
 
     def _ensure_result_dialog(self):
         """取结果对话框（没有就创建）；对话框非模态，关闭前可以反复复用。"""
@@ -1398,6 +1665,9 @@ class FishPet(QWidget):
         self._wake_up(say=False)
         self._actions.stop()
         self._stop_walking()
+        self._cancel_physics()
+        self._birthday.stop()
+        self._birthday_running = False
         if self._bubble:
             self._bubble.close()
             self._bubble = None
@@ -1425,10 +1695,13 @@ class FishPet(QWidget):
                 self._bubble.close()
             self._hearts = []
             self._jump_started = None
+            self._birthday.stop()
+            self._birthday_running = False
             self._fx_timer.stop()
             self._wake_up(say=False)
             self._actions.stop()
             self._stop_walking()
+            self._cancel_physics()
             self.update()
         else:
             self._touch()
@@ -1493,10 +1766,12 @@ class FishPet(QWidget):
         for timer in (
             self._anim, self._reminder_timer, self._walk_timer,
             self._schedule_timer, self._fx_timer, self._chatter_timer,
-            self._sleep_timer,
+            self._sleep_timer, self._physics_timer,
         ):
             if timer.isActive():
                 timer.stop()
+        self._birthday.stop()
+        self._birthday_running = False
         self._actions.stop()
         if self._bubble:
             self._bubble.close()
