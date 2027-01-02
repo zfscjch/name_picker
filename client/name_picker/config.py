@@ -54,8 +54,7 @@ def app_icon():
 
 CONFIG = {
     "version": "1.1.18",
-    "update_api_url": "https://www.cjchcoderchat.site:8080/api/update" if not os.path.exists(os.path.join(BASE_DIR, "plugins", "schedule_booster.py")) \
-        else "https://www.cjchcoderchat.site:8080/api/update?pre-release=1",
+    "update_api_url": "https://www.cjchcoderchat.site:8080/api/update",
 }
 CURRENT_VERSION = CONFIG["version"]
 UPDATE_API_URL = CONFIG["update_api_url"]

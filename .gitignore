@@ -6,14 +6,12 @@ client/plugins_config.json
 client/autostart_state.json
 client/create_versionfile.py
 client/versionfile.txt
-client/pack.bat
 client/plugins/*
 utils/
 pics/
 client/tree.txt
 client/build/
 client/dist/
-client/name_picker.spec
 client/name_picker/__pycache__/
 client/name_picker/widgets/__pycache__/
 client/__pycache__/
@@ -22,3 +20,4 @@ _outdated/
 client/pet_walk.webp
 server/
 light/name_picker-light.zip
+previews/
